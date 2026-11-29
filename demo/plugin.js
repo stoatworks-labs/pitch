@@ -951,8 +951,9 @@ mountDemo({
 
   sources: ['scene', 'grid', 'ramp', 'bars', 'detail', 'spot'],
 
-  // Combinations chosen for this page. The plugin ships no factory presets, so
-  // every value is a real control at a real position, but the choice is ours.
+  // Combinations chosen for this page. The plugin has no Preset control (its
+  // presets live in Resolume's own menu), so every value is a real control at a
+  // real position, but the choice is ours.
   presets: {
     'Moiré at one LED per pixel': { scale: controls.cameraScaleParam(1.0) },
     'Moiré, killed by Focus': { scale: controls.cameraScaleParam(1.0), focus: controls.focusParam(1.5) },
@@ -977,7 +978,7 @@ mountDemo({
     'The clock is the browser\'s. The plugin votes on whether the host counts in seconds or milliseconds before it trusts the host\'s clock; a browser\'s is unambiguous, so that half is absent. The camera\'s clock is ported: one camera frame per new frame of this page (more when the page skipped some), so at 60 the bands stand still however the page\'s timing wobbles, and at 59.94 they crawl one camera frame per page frame, at your display\'s rate and not necessarily 60. The plugin\'s rule that a long run of redraws at one instant is a stopped clock is not ported, so Pause freezes the bands; Step moves them on by a sixtieth of a second of page time.',
     'JavaScript has no float. The plugin\'s control conversions are 32-bit in C++ and 64-bit here, so a Camera Scale or a Shutter agrees with the plugin to about seven significant figures rather than exactly. The row windows are computed in double on both sides and rounded to float the same way before the shader sees them.',
     'On a browser that cannot filter a 32-bit float texture (no OES_texture_float_linear — many phones), the wall is kept at RGBA16F instead of the plugin\'s RGBA32F, and a line under the picture says so. The sensor pass and the row table are as the plugin has them.',
-    'The presets are this page\'s own combinations. The plugin ships no factory presets; every value is a real control at a real position, but the choice is ours. The "Identity" one is the plugin\'s neutral settings, which return the input byte for byte in the plugin\'s harness — here the browser\'s rounding is not the plugin\'s, so treat it as a picture, not a proof.',
+    'The presets are this page\'s own combinations. The plugin has no Preset control (its six presets live in Resolume\'s own preset menu); every value here is a real control at a real position, but the choice is ours. The "Identity" one is the plugin\'s neutral settings, which return the input byte for byte in the plugin\'s harness — here the browser\'s rounding is not the plugin\'s, so treat it as a picture, not a proof.',
     'The About block is absent: it is four buttons that open a browser.',
     'The plugin\'s numerical proof — the moiré fringe period by DFT, the scan-band period and a whole-period shutter leaving no band, the band depth against the closed-form overlap, the optics conserving light, dead cabinets exactly black and aligned, and the neutral settings returning the input byte for byte — is an offline harness in the repository. Nothing on this page measures anything.',
   ],
