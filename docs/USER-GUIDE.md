@@ -16,7 +16,7 @@ samplings do, and none of it is drawn. So for once the dead cabinets are on purp
 captured from Resolume. A 1.25-pixel-pitch wall at 0.8 LEDs per sensor pixel, one degree off
 square, 1/4 scan through a 1/1600 shutter, with a fifth of the cabinets faulted.*
 
-> **Before you rely on this:** it's released at **v0.1.0**, and it's still early days. I've
+> **Before you rely on this:** this is **v0.1.1**, and it's still early days. I've
 > measured the physics rather than taking it on trust, with a harness that drives the real plugin
 > class. At 0.8 LEDs per pixel the moiré fringe measures 5.00 px by DFT against 5.00 predicted.
 > The scan-band period lands on the predicted DFT bin at every raster tested, with a depth of
@@ -24,13 +24,16 @@ square, 1/4 scan through a 1/1600 shutter, with a fifth of the cabinets faulted.
 > band 1.2e-7 deep. Relative band depth falls from 0.769 at 10% grey to 0.084 at 90%, and to
 > 0.019 under Scrambled PWM. The optics conserve light to 2.6e-8, a dead cabinet is exactly black
 > and exactly cabinet-aligned, and the neutral settings return the input with 0/255 deviation.
-> All 26 controls measurably change the picture. It's **never been loaded into Resolume on
-> macOS**. On a Mac the only host it's run in is the fleet's own test host, `oxbow`, for 120 frames.
+> All 26 controls measurably change the picture. On macOS, Resolume has only checked v0.1.1's
+> presets: in Resolume Arena 7.29 all six in its preset menu are listed and each recalls exactly
+> through Arena's REST API, and each was drawn there as a still on a test picture, never watched
+> moving. So the bands rolling steadily in Arena, v0.1.1's main fix, is proven by the harness, not
+> watched in Resolume.
 > On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every
 > control matching what the plugin declares, but that's on software rendering, so it says nothing
 > about a GPU. Seven controls that act on the moving scan bands or on one row per cabinet (Scan
 > Ratio, Grey Bits, Refresh Phase, Readout, Frame Rate, Module Rows, Dead Row) couldn't be shown
-> moving there on a still picture.
+> moving there on a still picture. v0.1.1 on Windows: WINDOWS_PENDING.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -131,6 +134,22 @@ times Refresh ÷ Frame Rate), and crawl otherwise.
 
 For the first few frames after it loads, the effect runs on its own steady clock while it works
 out whether the host counts time in seconds or milliseconds. Then it switches to the host's.
+
+From v0.1.1 the camera counts whole frames: one camera frame for each new frame the host draws.
+If the host skips a frame, the camera counts that one too, as a real camera keeps running.
+Before v0.1.1 the camera's time was the host's clock multiplied by a ratio measured from the time
+between frames. Resolume's clock counts from around 100,000 seconds, and its frames jitter, so a
+wobble of a millionth in that ratio moved the camera by a tenth of a second, which is hundreds of
+refresh periods. In Arena the bands jumped somewhere new every frame instead of standing still or
+crawling. Now:
+
+- **Resolume draws each frame more than once**, for its preview, its output and its thumbnails,
+  at the same time. Only the first draw moves the camera on, so every view shows the same bands.
+- **The switch to the host's clock is one frame**, with no jump.
+- **A seek or a stall** (the clock stepping backwards, or forwards by more than a quarter of a
+  second) starts the count again from the host's time.
+- **Changing Frame Rate doesn't make the bands jump.** The time counted so far is kept, and the
+  new rate counts on from there.
 
 ---
 
@@ -286,6 +305,46 @@ There's no gamma control. See Known limits.
 
 ---
 
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu, the dropdown at the top of the effect's panel, has six
+presets for SW Pitch. Pitch has no Preset control, so all six are Arena-only. Each sets every
+control except the ones listed below, so picking one also puts Rotation square and Focus sharp.
+
+- **Rolling Bands**: the default wall through a **1/2000** shutter on a **59.94** camera. At
+  3840 Hz that shutter isn't a whole number of refresh periods, so the wall bands, and at 59.94
+  the bands crawl.
+- **Coloured Moire**: a **1.25** pitch at **0.8** LEDs per pixel, so the wall fills the frame and
+  the fringe is 5 pixels, coloured by the Bayer mosaic. The shutter is **1/960**, four whole
+  refresh periods, so there are no bands.
+- **Cheap Wall Fast Shutter**: Fill Factor **0.35**, Refresh **960 Hz** and **1/32** scan, seen
+  through a **1/4000** shutter with a **30 ms** readout on a 59.94 camera. Deep, tall bands that
+  crawl.
+- **Premium Wall**: the Rolling Bands camera on a **7680 Hz**, **1/8**-scan, **16**-bit wall with
+  **Scrambled** PWM, and **OLPF** on. The bands go far finer and shallower.
+- **Chips Close Up**: **Discrete RGB** at a quarter fill, with Camera Scale at the bottom, eight
+  pixels per LED, so the camera resolves each LED's red, green and blue chips. A 1/960 shutter, so
+  no bands.
+- **Bad Day on the Wall**: the default wall with **Fault Rate 0.35** and every kind of fault turned
+  up (Dead 0.4, Dim 0.7, Dead Row 0.6, Bin Shift 0.8), through a 1/960 shutter so the faults are
+  what you see.
+
+There's nothing to install. The first time Arena or Avenue loads Pitch, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Pitch/` (Avenue's own folders in Avenue)
+before Resolume reads that folder, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing.
+
+No preset touches **Cabinet W**, **Cabinet H**, **Module Rows**, **Refresh Phase**, **Fault Seed**,
+**Mix** or Resolume's own Opacity: those are how your wall is built, where its bands sit, which
+cabinets fail, and how you're mixing it. So Bad Day on the Wall fails the cabinets your Fault Seed
+picks.
+
+Pitch only replaces a preset it wrote and you haven't changed: edit one and yours stays, delete one
+and it stays gone. Delete the whole `SW Pitch` folder to get them all back. Set the environment
+variable `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
+---
+
 ## How it works
 
 Once a frame, in four passes:
@@ -353,6 +412,11 @@ shutter long. Try a mid-grey area and a shorter Shutter.
 **The bands stand still.** Refresh ÷ Frame Rate is a whole number. That's locking, and a locked
 camera does the same. Try 59.94.
 
+**The bands jump somewhere new every frame in Resolume, or the preview and the output disagree.**
+From v0.1.1 they shouldn't: the camera counts whole frames, and Resolume's repeat draws of a frame
+don't move it on (see *Time comes from the host*). Before v0.1.1 that's what Arena's clock did to
+them. If you still see it, it's a bug worth reporting, with the host and version.
+
 **Cabinet W, Cabinet H or Module Rows do nothing.** On a healthy wall they only move where the
 wall's edges fall. Raise Fault Rate.
 
@@ -367,15 +431,18 @@ Windows  %LOCALAPPDATA%\pitch\logs\pitch.YYYY-MM-DD.log
 ```
 
 It records the GL vendor and version at load, which shader failed if one did, and the buffer
-sizes if they couldn't be allocated, with the advice to try a larger Pitch.
+sizes if they couldn't be allocated, with the advice to try a larger Pitch. From v0.1.1 the folder
+and the file are made when the effect first sets up its graphics, not when Resolume creates it.
 
 ---
 
 ## Known limits
 
-- **Never loaded into Resolume on macOS**, and on a Mac nothing has driven the controls in a
-  host. I haven't tested how 26 controls in five groups read in the inspector there, how the
-  integer cabinet fields type, or what a long session's clock does to the band phase.
+- **On macOS, Resolume has only checked the presets.** v0.1.1 loads in Arena 7.29, and its six
+  presets are listed and recall exactly there, each drawn as a still. Nothing has been watched
+  moving in a host. I haven't tested how 26 controls in five groups read in the inspector, how
+  the integer cabinet fields type, or what a long session's clock does to the band phase.
+  v0.1.1 on Windows: WINDOWS_PENDING.
 - **No gamma on the wall.** The PWM is driven by the clip's code values directly. A real
   processor applies a gamma first, so a real wall's dark pulses are shorter still and its
   low-grey breakup is worse than shown here.
@@ -385,10 +452,13 @@ sizes if they couldn't be allocated, with the advice to try a larger Pitch.
 - **Past three LEDs per pixel a side** the sensor reads the wall's mean times the fill instead of
   walking every emitter.
 - **Scrambled PWM is always sixteen sub-periods.** Real drivers vary.
-- **The host clock handling has only met the harness's clock and one Arena gate run on
-  Windows.** It's the same code as the fleet's readout effect, which has met Arena.
+- **The camera's clock has only met a model of Arena's.** The harness drives the plugin with
+  milliseconds from a time Arena was measured at, with jitter and three draws a frame, and the
+  bands stand still at 60 and crawl at 59.94 exactly as on a perfect clock. In Arena itself the
+  presets were only drawn as stills. Working out whether the host counts seconds or milliseconds
+  is the same code as the fleet's readout effect, which has met Arena.
 - **Not verified at 4K**, only timed there.
-- **No presets** and no OpenFX version.
+- **No OpenFX version.** The presets are in Resolume's own menu only; there's no Preset control.
 - **There's a browser demo** at [pitch-demo.stoatworks-labs.com](https://pitch-demo.stoatworks-labs.com).
   It's a port to a web page rather than the plugin: the shaders run in WebGL2 and any CPU
   half is rewritten in JavaScript. The page lists what it doesn't reproduce.

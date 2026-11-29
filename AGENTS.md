@@ -17,6 +17,11 @@ model, the clock-unit voting and the harness shape; graticule for the cabinet
 arithmetic; rosette for the idea of a lattice seen through a sampling grid; tinsel
 for `PassBuffer`, the sweep, `verify.sh` and CI.
 
+Released at **v0.1.0** on 2026-09-23. **v0.1.1** adds Arena-native presets (six,
+"Arena-native presets (v0.1.1)" below) and the fixes under "Resolume's habits,
+found for v0.1.1" in the traps, the camera's clock first. On macOS Resolume has
+only checked its presets; v0.1.1 on Windows: WINDOWS_PENDING.
+
 ---
 
 ## The one idea
@@ -73,11 +78,17 @@ band has to be a theorem, and here it is one to 1.2e-7.
 | `source/Drive.{h,cpp}` | The PWM overlap in double: `cumulative`, `overlap`, `emission`, `overlapRange`, `quantise`. The plugin fills the row table with it; the harness states expectations with it. |
 | `source/Shaders.{h,cpp}` | Five complete shaders. Nothing is assembled at run time. |
 | `source/PassBuffer.*` | tinsel's FFGLFBO with the leak fixed. |
-| `source/Pitch.{h,cpp}` | The plugin: parameters, the clock, the wall geometry, the row table, the four passes. |
-| `source/Diag.{h,cpp}` | A log file, for the shader that will not compile. |
-| `tools/pitest/` | The offline harness: renders, measures, benchmarks, pipes. |
+| `source/Pitch.{h,cpp}` | The plugin: parameters, the clock, the camera's clock (`cameraSeconds`, whole frames, the repeat guard), the wall geometry, the row table, the four passes. |
+| `source/GLState.h` | `HostGLState`: the host's GL state saved on entry to ProcessOpenGL and put back on every way out (v0.1.1). |
+| `source/Diag.{h,cpp}` | A log file, for the shader that will not compile. Opened by InitGL; the constructor opens it only through the preset installer's logger, and only inside Arena or Avenue. |
+| `source/ArenaPresets.{h,cpp}` | The fleet kit's preset installer, vendored: writes Resolume's preset folder once per process, only inside Arena or Avenue. |
+| `cmake/ArenaPresets.cmake` | `arena_presets_embed()`, vendored: compiles `presets/arena/**.xml` in. |
+| `presets/arena.json` | The six Arena presets, by hand (there is no Preset control to generate them from). |
+| `presets/arena/` | The preset XML, built from the JSON by the kit and committed. |
+| `presets/arena-schema.json` | Arena's own names, ranges and choice values for every control, harvested from Arena 7.29. |
+| `tools/pitest/` | The offline harness: renders, measures, benchmarks, pipes; drives Arena's clock and draw pattern on request. |
 | `tools/sweep.py` | No control is silently dead. |
-| `tools/verify.sh` | All of it, at two rasters, plus the release-time checks done locally. |
+| `tools/verify.sh` | All of it, at two rasters, plus the release-time checks done locally and the Arena presets. |
 
 Four passes:
 
@@ -196,15 +207,73 @@ back before the final pass); every `ffglex::Scoped*` clears to 0 on exit, so eve
 colour texture, which is why `PassBuffer::Destroy()` deletes it first; `SetParamInfo`
 clamps a STANDARD default into 0..1 before `SetParamRange` can widen it; the core is
 an **OBJECT** library; `SetTextParameter` must return `FF_SUCCESS` for the About
-block; the harness drives a synthetic clock; `nm | grep -q` fails under pipefail
-when grep succeeds; an option's range reads back 0..1 whatever its element count.
+block; the harness drives a synthetic clock (and, from v0.1.1, Arena's on request:
+below); `nm | grep -q` fails under pipefail when grep succeeds; an option's range
+reads back 0..1 whatever its element count.
+
+### Resolume's habits, found for v0.1.1
+
+Each was a real defect, and each has a check that fails on v0.1.0's code.
+
+**☠️ Arena's clock is absolute, so never multiply it by a ratio.** Arena sends
+SetTime in milliseconds about 1e5 s in (`--host-clock ms` starts from a measured
+88,113,550). v0.1.0's camera time was `now / ( frameSeconds * frameRate )`: the
+host's absolute time times a ratio measured from its jittering frame deltas. A
+ratio off by 1e-6 at 1e5 s is a tenth of a second, hundreds of refresh periods,
+so the bands landed somewhere new every frame instead of standing at 60 or
+crawling at 59.94. The harness's exact synthetic clock never showed it, which is
+why `--clock` now drives Arena's. **The camera's time is an origin plus a whole
+number of camera frames** (`Pitch::cameraSeconds`), one per new host instant, or
+`round( dt / frameSeconds )` when the host dropped some. `frameSeconds` only
+decides how many frames a step spans; it never multiplies an absolute time.
+`--clock`: v0.1.0 missed the 59.94 crawl step (0.126 rad) by 2.8–3.1 rad; now 0.
+
+**☠️ Resolume draws the same instant several times** (preview, output,
+thumbnails), SetTime repeating the same time. Counting frames makes that fatal:
+each repeat would be a frame. The fleet's guard: a step under `kRepeatSeconds`
+(0.0005) is a repeat and returns the time already counted; more than
+`kMaxRepeats` (8) in a row is a stopped clock and every draw counts again. Before
+the unit vote settles, `now` is the fallback wall clock, which moves between two
+draws of one instant, so the repeat test compares the host's raw number instead
+(`lastHostRaw`).
+
+**The clock hand-over is one counted frame.** The fallback clock runs until the
+vote settles; the draw where `fromHost` flips, and every new host instant while
+the vote is still open, adds exactly one frame. Never take a step measured across
+two different clocks. A step back, or one over `kMaxFrameDelta` (0.25 s), restarts
+the count at the host's time. A Frame Rate change folds `cameraFrames / cameraRate`
+into `cameraOrigin`, so the camera's time is continuous across it.
+
+**☠️ A constructor must not shell out or touch the disk.** v0.1.0's constructor
+called `diag::init()`, which ran `mkdir -p '<path>'` through `std::system()`:
+5.1–5.7 ms, and a quote in the path would have ended the shell's quoting. Arena
+7.29 constructs one plugin while it deinitialises another, and deletes the SDK's
+prototype mid-instantiate behind a slow constructor. `diag::init()` now runs in
+InitGL and makes the folder with mkdir(2), a component at a time. The one
+exception is `installBundled` (the presets): its logger opens the log from the
+constructor, and only inside Arena or Avenue. `--construct` needs the process's
+first constructor, so main runs it first: 11–21 µs, against a 1 ms budget, and the
+log folder absent until InitGL. A home folder with a quote in it is not exercised.
+
+**☠️ The SDK's scoped bindings put back 0, not what they found.** The sensor pass
+binds three units in interleaved scopes, and `ScopedSamplerActivation` resets the
+active unit to 0, so it unwinds by clearing unit 2, activating unit 0, then
+"clearing unit 1" on unit 0. With Bayer off nothing binds unit 1 afterwards, so
+the row table stayed bound there in the host's context, a deleted name after
+DeInitGL. `PassBuffer::Clear` set its own clear colour on every allocation frame.
+`HostGLState` (`GLState.h`) now saves units 0–2, the active unit, the program,
+VAO, array and unpack buffers, both framebuffers, the viewport, the clear colour,
+blend and the unpack alignment, and puts them back on every way out of
+ProcessOpenGL; while drawing, blend, depth, scissor and cull are off and no unpack
+buffer is bound. `--glstate` found 5 left changed on a default host and 38 on a
+dirty one on v0.1.0's code; 0 now.
 
 ---
 
 ## Would this hold on another rasteriser, at another raster?
 
 One line per check. Every tolerance is derived, not fitted; every check ran at
-320×180 and 1280×720 in `verify.sh` and at 1920×1080 by hand.
+320×180 and 1280×720 in `verify.sh`, and v0.1.0's at 1920×1080 by hand too.
 
 | check | what it measures | tolerance and where it comes from | raster dependence |
 | --- | --- | --- | --- |
@@ -220,6 +289,10 @@ One line per check. Every tolerance is derived, not fitted; every check ran at
 | `--faults` | every pixel of every cabinet 0 or 255; rows | **exact**; dead-cabinet count strictly between 0 and all at rate 0.5 | needs a cabinet size that divides the raster; `cabinetSide` finds one for 320/180/1280/720/1920/1080, and the check says so when it cannot |
 | `--bayer` | own channel at its site vs Bayer off | **1/255**, from the RGBA16F sensor buffer (2^-11 relative can move an 8-bit code by one); colour moiré ≥ 8/255 against a measured 36 | none; the 1-px border is excluded |
 | `--negative` | the three perturbations fail | n/a | none |
+| `--clock` (v0.1.1) | DFT bin 24 of a column under Arena's clock (ms from 88,113,550, ±1 ms jitter, three draws an instant, the unit voted, frames paced in real time) against the same render on the exact clock | repeats **exact**; at 60 each frame equals the last to **1e-4**; at 59.94 each step is `2π frac( 1200 / 59.94 )` = 0.126 rad to **1e-3 rad**. Frames before the vote settles are not measured, and the vote must have settled on ms or the check has not reached the host path | a 1200 Hz wall and a 20 ms readout put exactly 24 bands down any H, so the bin is raster-free by design |
+| `--glstate` (v0.1.1) | every piece of GL state the plugin could touch, by name, after each of three frames (the first allocates) | **exact**: state is equal or it is not. Two hosts, FFGL's default and a dirty one (textures on units 0–3, unit 2 active, a program, a vertex array, an array buffer, blend and scissor on), Bayer on and off | this driver only; restoration is API, not raster |
+| `--construct` (v0.1.1) | the process's first constructor, and the log folder after it and after InitGL | **< 1 ms** (measured 11–21 µs); the folder absent after the constructor and holding the log after InitGL | none; no pixels |
+| repeats (verify.sh, v0.1.1) | 30 frames at 320×180 under `--host-clock ms --jitter 1`, once and `--repeat 3`, against the exact clock | `cmp`: the same bytes, all three | 320×180 only |
 
 Two things are deliberately NOT relied on: exact cancellation (`e` is 1 ± 1e-7 after
 the slider round trip, and the identity holds anyway because of the half-code
@@ -235,12 +308,15 @@ poor (the spiral only needs the taps spread, not placed exactly).
 
 ## Decisions taken without asking
 
-- **The camera's frame rate scales host time.** Camera frame *n* begins at
-  `n / FrameRate` of real time, and frame *n* is the host's frame *n*, so camera time
-  is host time × (host fps / Frame Rate), with the host fps measured from its own
-  deltas as readout does. At 60 on a 60 host the bands are locked; at 59.94 they
-  crawl at ~4 periods a second on a 3840 Hz wall, which is what a real 59.94 camera
-  does on a 60-locked wall. Frame Rate is an option list so the values are exact.
+- **The camera counts frames.** Camera frame *n* begins at `n / FrameRate` of real
+  time, and frame *n* is the host's frame *n*, so camera time is an origin plus a
+  whole number of camera frames, counted one per new host instant (several when the
+  host dropped some, from its measured frame period). At 60 on a 60 host the bands
+  are locked; at 59.94 they crawl at ~4 periods a second on a 3840 Hz wall, which is
+  what a real 59.94 camera does on a 60-locked wall. Frame Rate is an option list so
+  the values are exact. Until v0.1.1 camera time was host time × (host fps / Frame
+  Rate), the host fps measured from its own deltas as readout does; under Arena's
+  absolute clock that put the bands somewhere new every frame (see the traps).
 - **Scrambled PWM is sixteen sub-periods.** Each pulse split into sixteen evenly
   spaced sixteenth-pulses, so the visible refresh is 16 × Refresh. Real drivers
   differ; sixteen is enough to show the effect and the number is one constant.
@@ -263,8 +339,9 @@ poor (the spiral only needs the taps spread, not placed exactly).
 - **Two test hooks live in the shipped shader.** `OverlapDetune` (always 0) and
   `BayerPhase` (always 0). The negative controls need to perturb the *plugin's*
   model, not the harness's expectation, and a uniform that is zero costs nothing.
-- **No factory presets**, like readout: the mechanism is well understood elsewhere
-  and can be lifted later.
+- **No Preset control**, like readout. From v0.1.1 the presets are Arena-native
+  only (six, in Resolume's own menu), so there is no plugin-side table for them to
+  disagree with; `presets/arena.json` is written by hand.
 - **Physics checks read a float framebuffer; identity reads 8-bit.** The claim
   decides the format.
 
@@ -318,20 +395,48 @@ by hand.
   and 5.4 ms; the table is the `verify.sh` run that the rest of this section
   reports.
 
+Added for v0.1.1 (2026-11-29), on this Mac:
+
+- **`tools/verify.sh` green**: "all checks passed", 36 `ok` lines in 16 steps. The
+  oxbow step skipped, because it ran from a git worktree with no oxbow build beside
+  it (`../oxbow/build/oxbow`); every other step ran. That run's bench, on the shared
+  GPU: 0.60, 1.55, 2.14 and 4.63 ms at 720p, 1080p, 1440p and 4K.
+- **The camera's clock** (`--clock`, at both rasters): under Arena's clock the
+  bands stand still at 60 and crawl at 59.94 by the exact clock's step, and every
+  repeat draw equals the first. v0.1.0's code: 2.8–3.1 rad off the step; now 0.
+- **Repeats** (verify.sh): once against three draws an instant under Arena's clock,
+  and against the exact clock, byte for byte.
+- **Constructor** (`--construct`): 11–21 µs across runs (16 µs in that verify.sh
+  run); v0.1.0's 5.1–5.7 ms. No log folder until InitGL.
+- **GL state** (`--glstate`, at both rasters): 0 differences on either host, Bayer
+  on and off; v0.1.0's code left 5 (default host) and 38 (dirty).
+- **Arena 7.29, macOS**: the effect loaded, and all six presets are listed and
+  recall exactly through the REST API (`arena_presets.py check`). Each was drawn
+  there as a still on a test picture (`arena_presets.py shots`); none was checked
+  moving, so nothing above about the clock has been watched in Arena.
+
 ### Assumed, or not done
 
-- ☠️ **Never loaded into Resolume on macOS.** On Windows, v0.1.0's CI build passed the
-  fleet Arena gate 9/9 in Arena 7.27.1 on llvmpipe (2026-09-23; 7 time-varying controls
-  inconclusive on the gate's still picture). Otherwise everything was compiled,
-  rendered and measured offline against the real plugin class in a headless CGL
-  context, plus an `oxbow` load. The inspector presentation of 26 controls in five
-  groups, the integer fields, and the host's real clock are all untested.
-- **The clock-unit voting has only seen the harness's seconds.** It is readout's
-  code, which has met Arena; this plugin has met it only on Windows, for one gate run.
+- ☠️ **On macOS, Resolume has only checked the presets** (v0.1.1, Arena 7.29: loaded,
+  six listed and recalled exactly, drawn as stills). On Windows, v0.1.0's CI build
+  passed the fleet Arena gate 9/9 in Arena 7.27.1 on llvmpipe (2026-09-23; 7
+  time-varying controls inconclusive on the gate's still picture). Otherwise
+  everything was compiled, rendered and measured offline against the real plugin
+  class in a headless CGL context, plus an `oxbow` load. The inspector presentation
+  of 26 controls in five groups, the integer fields, and the host's real clock over
+  time are all untested.
+- ☠️ **The camera's clock has only met a model of Arena's.** `--host-clock ms` is
+  milliseconds from a time Arena was measured at, ±1 ms of jitter and three draws an
+  instant; it was never watched against Arena itself, and a host that draws an
+  instant more than eight times, or jitters by more than `kRepeatSeconds` between
+  draws of one instant, would count extra frames. The clock-unit voting is readout's
+  code, which has met Arena; `--host-clock ms` now drives it through the
+  millisecond path.
 - **The Windows build is CI-built** and has run only in the Arena gate on win-lab.
+  v0.1.1 on Windows: WINDOWS_PENDING.
 - **Not verified at 4K**, only benchmarked there.
 - **No resize-mid-run check.** The plugin holds no state across frames beyond the
-  scalar clock, so there is nothing a resize could carry over wrongly; the buffers
+  clock, so there is nothing a resize could carry over wrongly; the buffers
   reallocate on size change and were exercised by the bench's four rasters.
 - **Rotation is approximate** (nine boxes) and unmeasured beyond the sweep.
 - **The coarse path** (a pixel over three LEDs a side) is unmeasured beyond the sweep
@@ -388,8 +493,9 @@ by hand.
   enough to port whole: the control conversions, the wall's cabinet count and
   origin, the per-row exposure windows in double and their `split()` into a float
   whole and fraction (`Math.fround` is the `static_cast< float >`), and the
-  frame-period smoothing that turns host frames into camera frames. That port is
-  checked by nobody but a reader; `demo/tools/check_shaders.py` only sees the GLSL.
+  camera's clock (`Pitch::cameraSeconds`, ported for v0.1.1; before that the
+  frame-period smoothing). That port is checked by nobody but a reader;
+  `demo/tools/check_shaders.py` only sees the GLSL.
 - **The wall's format is the one forced difference.** The plugin keeps it RGBA32F
   and samples it through a mip chain with `LINEAR_MIPMAP_LINEAR`. WebGL2 can only
   filter a 32-bit float texture with `OES_texture_float_linear`, and without it the
@@ -402,9 +508,63 @@ by hand.
   integer. Shunt's shape, not galvo's dropdowns: a 249-entry dropdown for Cabinet W
   is not a control.
 - **The clock is the page's.** The unit voting has nothing to decide in a browser
-  and is absent; the frame-period estimate is ported as it stands, so the bands
-  stand or crawl at the display's real frame rate, and Pause freezes them.
-- **Presets are the page's own**, disclosed as such; the plugin ships none.
+  and is absent. From v0.1.1 the camera's clock is ported: whole camera frames, one
+  per new instant, the repeat guard, the restart on a step back or over 0.25 s, and
+  the Frame Rate fold. Not the eight-repeat cap: a paused page redraws only when a
+  control moves, and Pause has to freeze the bands, so there every repeat holds.
+  The bands stand or crawl at the display's real frame rate.
+- **Presets are the page's own**, disclosed as such. The plugin has no Preset
+  control; its six Arena presets are Resolume's menu, not a control, and the page
+  does not carry them. The page's note still says the plugin "ships no factory
+  presets", which v0.1.1's Arena presets make loose.
 - Verified 2026-09-24 in headless Chrome (Metal): renders, no console errors and no
   WebGL warnings, and moving Camera Scale or Fault Rate with the transport paused
-  changes the picture (27–99% of pixels).
+  changes the picture (27–99% of pixels). The v0.1.1 clock port has only been
+  checked by `verify.sh`'s shader diff, which does not see it.
+
+## Arena-native presets (v0.1.1)
+
+Six presets in Resolume's own preset menu, written by the fleet kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets/`): Rolling Bands,
+Coloured Moire, Cheap Wall Fast Shutter, Premium Wall, Chips Close Up and Bad Day on
+the Wall. Ledger key `PI01`.
+
+- **`presets/arena.json` is written by hand.** There is no Preset control, so no
+  table to generate it from. Values are 0..1 slider positions for the geometric
+  and linear controls (convert with `Controls.cpp`'s inverses), the real integer
+  for Grey Bits, and option NAMES for choices, looked up in
+  `presets/arena-schema.json`'s values, never by position.
+- **Then `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`**
+  writes `presets/arena/Video Effects/SW Pitch/*.xml`, which
+  `cmake/ArenaPresets.cmake` compiles in
+  (`arena_presets_embed(pitch_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" PI01)`).
+  Commit both the JSON and the XML: the build only embeds the XML. verify.sh's
+  "Arena presets" step runs `arena_presets.py build . --check` and fails on stale
+  XML; it skips loudly when the kit is missing (`ARENA_PRESETS_KIT` overrides the
+  path).
+- **`keep` (no preset touches them):** Cabinet W, Cabinet H and Module Rows (how the
+  wall is built), Refresh Phase (where the bands sit), Fault Seed (which cabinets
+  fail), Mix, and Arena's Opacity. Everything else is set by every preset, so a
+  preset also squares Rotation and sharpens Focus. The About block is text and
+  buttons: never carried.
+- **The looks, in units** (from `Controls.cpp`): Rolling Bands is the defaults with
+  a 1/2000 shutter (1.92 periods at 3840 Hz) at 59.94. Coloured Moire: Pitch 1.25,
+  Camera Scale 0.8 (Pitch × Scale = 1, a 5 px fringe), 1/960 shutter (four
+  periods), 60. Cheap Wall Fast Shutter: fill 0.35, 960 Hz, 1/32 scan, 1/4000,
+  30 ms readout, 59.94. Premium Wall: 7680 Hz, 1/8 scan, 16 bits, Scrambled, OLPF
+  on, 1/2000, 59.94. Chips Close Up: Discrete RGB, fill 0.25, Camera Scale 0.125,
+  1/960, 60. Bad Day on the Wall: the defaults with a 1/960 shutter and Fault Rate
+  0.35, Dead 0.4, Dim 0.7, Dead Row 0.6, Bin Shift 0.8. In Arena each was listed,
+  recalled exactly and drawn as a still on a test picture; none was watched moving.
+- **Names are file names.** Arena drops commas and full stops from a listed name,
+  and `build` refuses either.
+- **Against a running Arena:** `arena_presets.py harvest <worktree>` re-reads the
+  control list into `presets/arena-schema.json` (redo it when a control changes);
+  `check` and `shots` need Arena restarted on the new build, because it reads the
+  preset folder once, at startup.
+- **The install:** the constructor calls `installBundled` once per process, only
+  inside Arena or Avenue. It replaces only a preset it wrote and the user hasn't
+  edited, and never deletes one, so a renamed or dropped preset stays on users'
+  disks: keep the names stable. `STOATWORKS_ARENA_PRESETS=off` stops it.
+  `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored by the
+  kit's `sync.sh`: fix the master, never here.
