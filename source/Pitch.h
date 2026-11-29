@@ -59,6 +59,11 @@ public:
 	/// a single frame is genuinely ambiguous.
 	void SetClockScaleForTest( double scale );
 
+	/// The unit the clock vote settled on: 0 while undecided, 1.0 for
+	/// seconds, 0.001 for milliseconds. Lets the harness prove that a
+	/// Resolume-like clock really reached the host-clock path.
+	double ClockScaleForTest() const { return clockScale; }
+
 	/// Negative-control hooks. The first detunes the PWM overlap integral by
 	/// a fraction (the shipped shader carries the term at exactly zero); the
 	/// second swaps the Bayer mosaic's phase. Both exist so the harness can
@@ -122,6 +127,10 @@ private:
 	/// The host's clock in seconds, whatever unit it arrived in.
 	double nowSeconds();
 
+	/// The camera's clock in seconds at this draw: an origin plus a whole
+	/// number of camera frames, one per host frame. See the definition.
+	double cameraSeconds( double frameRate );
+
 	ffglex::FFGLShader copyShader;
 	ffglex::FFGLShader wallShader;
 	ffglex::FFGLShader sensorShader;
@@ -146,12 +155,22 @@ private:
 	double lastRawTime  = -1.0;
 	int secondsVotes    = 0;
 	int millisVotes     = 0;
-	double lastNow      = -1.0;
 	int clockFrames     = 0;
 
-	/// The host's frame period, measured from its own deltas. It is what
-	/// turns host frames into camera frames when the camera's rate differs.
+	//--- the camera's clock --------------------------------------------------
+	double lastNow      = -1.0; ///< seconds at the last COUNTED draw; -1 before the first
+	bool lastFromHost   = false;///< whether lastNow was the host's clock or the fallback
+	double lastHostRaw  = -1.0; ///< the host's raw time at the last draw, any unit
+	int repeatRun       = 0;    ///< draws in a row at the same instant
+	double cameraOrigin = 0.0;  ///< seconds
+	double cameraFrames = 0.0;  ///< whole camera frames since the origin
+	double cameraRate   = 0.0;  ///< the Frame Rate cameraFrames were counted at
+
+	/// The host's frame period, measured from its own deltas between distinct
+	/// instants. It only decides how many host frames a step spans (one,
+	/// unless the host dropped some); it never multiplies an absolute time.
 	double frameSeconds = 1.0 / 60.0;
+	bool periodSeen     = false;
 
 	//--- test hooks ----------------------------------------------------------
 	float overlapDetune = 0.0f;

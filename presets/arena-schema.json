@@ -1,0 +1,243 @@
+{
+  "SW Pitch": {
+    "uid": "PI01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Pitch",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Fill Factor",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4736841917037964
+      },
+      {
+        "name": "LED Layout",
+        "type": "choice",
+        "options": [
+          "3-in-1 SMD",
+          "Discrete RGB"
+        ],
+        "default": "3-in-1 SMD",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Cabinet W",
+        "type": "range",
+        "min": 8.0,
+        "max": 256.0,
+        "default": 32.0
+      },
+      {
+        "name": "Cabinet H",
+        "type": "range",
+        "min": 8.0,
+        "max": 256.0,
+        "default": 32.0
+      },
+      {
+        "name": "Module Rows",
+        "type": "range",
+        "min": 2.0,
+        "max": 64.0,
+        "default": 16.0
+      },
+      {
+        "name": "Refresh",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.800000011920929
+      },
+      {
+        "name": "Scan Ratio",
+        "type": "choice",
+        "options": [
+          "1/1",
+          "1/2",
+          "1/4",
+          "1/8",
+          "1/16",
+          "1/32"
+        ],
+        "default": "1/16",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ],
+        "default_value": 4.0
+      },
+      {
+        "name": "Grey Bits",
+        "type": "range",
+        "min": 4.0,
+        "max": 16.0,
+        "default": 12.0
+      },
+      {
+        "name": "PWM",
+        "type": "choice",
+        "options": [
+          "Conventional",
+          "Scrambled"
+        ],
+        "default": "Conventional",
+        "values": [
+          0.0,
+          1.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Refresh Phase",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Camera Scale",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.1666666716337204
+      },
+      {
+        "name": "Rotation",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Focus",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "OLPF",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Shutter",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6420398354530334
+      },
+      {
+        "name": "Readout",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6020600199699402
+      },
+      {
+        "name": "Frame Rate",
+        "type": "choice",
+        "options": [
+          "23.98",
+          "24",
+          "25",
+          "29.97",
+          "30",
+          "50",
+          "59.94",
+          "60"
+        ],
+        "default": "60",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0
+        ],
+        "default_value": 7.0
+      },
+      {
+        "name": "Bayer On",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Fault Rate",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0
+      },
+      {
+        "name": "Dead",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Dim",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Dead Row",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.30000001192092896
+      },
+      {
+        "name": "Bin Shift",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Fault Seed",
+        "type": "range",
+        "min": 0.0,
+        "max": 999.0,
+        "default": 1.0
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      }
+    ]
+  }
+}

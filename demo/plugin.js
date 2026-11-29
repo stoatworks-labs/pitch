@@ -17,16 +17,20 @@
  * The CPU half is small and it is a **port**: `source/Controls.cpp` (every
  * slider's conversion), the wall's cabinet count and origin, the per-row
  * exposure windows in PWM sub-periods and their split into a whole and a
- * fraction (`split()`), `drive::greyLevels`, and the frame-period smoothing,
- * all out of `Pitch::ProcessOpenGL`. **Nothing checks that port but a reader**
+ * fraction (`split()`), `drive::greyLevels`, and the camera's clock
+ * (`Pitch::cameraSeconds`), all out of `Pitch::ProcessOpenGL`. **Nothing checks that port but a reader**
  * — `check_shaders.py` only sees the GLSL.
  *
  * ------------------------------------------------------- what is missing
  *
  * **The host clock's unit.** The plugin votes on whether the host counts in
  * seconds or milliseconds (readout's unit voting). A browser's clock is
- * unambiguous, so that half is absent; the frame-period estimate that turns
- * host frames into camera frames is ported as it stands.
+ * unambiguous, so that half is absent. The camera's clock is ported: whole
+ * camera frames, one per new instant, never the absolute time times a
+ * measured ratio. So is its guard against an instant drawn twice -- but not
+ * the plugin's rule that more than eight draws in a row at one instant are a
+ * stopped clock and count again: a paused page redraws only when a control
+ * moves, and Pause has to freeze the bands.
  *
  * **The About block** — four buttons that open a browser.
  *
@@ -557,7 +561,8 @@ const integerParam = (id, value) => {
 
 const MAX_WALL_SIDE = 4096; // Pitch::kMaxWallSide
 const FOCUS_TAPS = 32; // Pitch::kFocusTaps
-const MAX_FRAME_DELTA = 0.25;
+const MAX_FRAME_DELTA = 0.25; // a seek or a stall: start counting again
+const REPEAT_SECONDS = 0.0005; // the same instant drawn again
 
 /**
  * split(): a non-negative double into a whole and a fraction, both float. The
@@ -601,9 +606,43 @@ function createRenderer(gl, quad) {
   let rowTableRows = 0;
   let rowWindows = new Float32Array(0);
 
-  // The frame period, measured from the clock's own deltas.
+  // The camera's clock (Pitch::cameraSeconds): an origin plus a whole number
+  // of camera frames, one per new instant. It used to be the absolute time
+  // times a ratio measured from the frame deltas, and every wobble in that
+  // ratio moved the bands somewhere new; counting frames is exact.
   let lastNow = -1;
   let frameSeconds = 1.0 / 60.0;
+  let periodSeen = false;
+  let cameraOrigin = 0;
+  let cameraFrames = 0;
+  let cameraRate = 0;
+
+  function cameraSeconds(now, frameRate) {
+    if (frameRate !== cameraRate) {
+      if (cameraRate > 0) cameraOrigin += cameraFrames / cameraRate;
+      cameraFrames = 0;
+      cameraRate = frameRate;
+    }
+    if (lastNow < 0) {
+      cameraOrigin = now;
+      cameraFrames = 0;
+    } else {
+      const dt = now - lastNow;
+      // The same instant drawn again: nothing moves.
+      if (dt >= 0 && dt < REPEAT_SECONDS) return cameraOrigin + cameraFrames / cameraRate;
+      if (dt < 0 || dt > MAX_FRAME_DELTA) {
+        cameraOrigin = now;
+        cameraFrames = 0;
+      } else {
+        const delta = clamp(dt, 1.0 / 240.0, 1.0 / 10.0);
+        frameSeconds = periodSeen ? frameSeconds + (delta - frameSeconds) * 0.15 : delta;
+        periodSeen = true;
+        cameraFrames += Math.max(1, Math.round(dt / frameSeconds));
+      }
+    }
+    lastNow = now;
+    return cameraOrigin + cameraFrames / cameraRate;
+  }
 
   const note = document.createElement('p');
   note.className = 'stage__status';
@@ -617,17 +656,6 @@ function createRenderer(gl, quad) {
   return {
     render({ input, params, width, height, time }) {
       const p = (id) => params.get(id);
-
-      //---------------------------------------------------------------
-      // The clock, and the frame period measured from it.
-      //---------------------------------------------------------------
-      const now = time;
-      if (lastNow >= 0 && now > lastNow) {
-        const dt = Math.min(now - lastNow, MAX_FRAME_DELTA);
-        const delta = clamp(dt, 1.0 / 240.0, 1.0 / 10.0);
-        frameSeconds += (delta - frameSeconds) * 0.15;
-      }
-      lastNow = now;
 
       //---------------------------------------------------------------
       // What the controls say.
@@ -653,6 +681,9 @@ function createRenderer(gl, quad) {
       const readout = controls.readoutSeconds(p('readout'));
       const frameRate = controls.frameRateHz(p('frameRate'));
       const bayer = p('bayer') > 0.5;
+
+      // The camera's clock: whole camera frames, one per new instant.
+      const cameraTime = cameraSeconds(time, frameRate);
 
       const faultRate = controls.faultRate(p('faultRate'));
       const seed = integerValue('faultSeed', p('faultSeed'));
@@ -695,7 +726,6 @@ function createRenderer(gl, quad) {
       // small number by the time it becomes a float.
       //---------------------------------------------------------------
       const subPeriod = 1.0 / (refreshHz * subPeriods);
-      const cameraTime = now / (frameSeconds * frameRate);
       const frameStart = cameraTime / subPeriod + refreshPhase * subPeriods;
       const phase0 = frameStart - Math.floor(frameStart);
       const rowStep = (readout / height) / subPeriod;
@@ -942,9 +972,9 @@ mountDemo({
   },
 
   differences: [
-    'The CPU half is a hand port, and nothing checks it but a reader: every slider conversion from Controls.cpp, the wall\'s cabinet count and origin, the per-row exposure windows in PWM sub-periods and their split into a whole and a fraction, and the frame-period estimate, all out of Pitch::ProcessOpenGL. demo/tools/check_shaders.py only compares the five shaders, and it fails the repository\'s verify script if a character of them drifts from source/Shaders.cpp.',
+    'The CPU half is a hand port, and nothing checks it but a reader: every slider conversion from Controls.cpp, the wall\'s cabinet count and origin, the per-row exposure windows in PWM sub-periods and their split into a whole and a fraction, and the camera\'s clock, all out of Pitch::ProcessOpenGL. demo/tools/check_shaders.py only compares the five shaders, and it fails the repository\'s verify script if a character of them drifts from source/Shaders.cpp.',
     'The integer controls are sliders. Cabinet W, Cabinet H, Module Rows, Grey Bits and Fault Seed are FF_TYPE_INTEGER in the plugin, which a host shows as a number to type; the kit here has no integer control, so each is a slider that lands on every integer in the plugin\'s own range and shows it. A shared link carries the slider position rather than the integer.',
-    'The clock is the browser\'s. The plugin votes on whether the host counts in seconds or milliseconds before it trusts the host\'s clock; a browser\'s is unambiguous, so that half is absent. The frame-period estimate that turns host frames into camera frames — and so decides whether the bands stand still or crawl — is ported as it stands, and runs off this page\'s frame rate, which is your display\'s and not necessarily 60. Pause freezes the bands; Step moves them one sixtieth of a second.',
+    'The clock is the browser\'s. The plugin votes on whether the host counts in seconds or milliseconds before it trusts the host\'s clock; a browser\'s is unambiguous, so that half is absent. The camera\'s clock is ported: one camera frame per new frame of this page (more when the page skipped some), so at 60 the bands stand still however the page\'s timing wobbles, and at 59.94 they crawl one camera frame per page frame, at your display\'s rate and not necessarily 60. The plugin\'s rule that a long run of redraws at one instant is a stopped clock is not ported, so Pause freezes the bands; Step moves them on by a sixtieth of a second of page time.',
     'JavaScript has no float. The plugin\'s control conversions are 32-bit in C++ and 64-bit here, so a Camera Scale or a Shutter agrees with the plugin to about seven significant figures rather than exactly. The row windows are computed in double on both sides and rounded to float the same way before the shader sees them.',
     'On a browser that cannot filter a 32-bit float texture (no OES_texture_float_linear — many phones), the wall is kept at RGBA16F instead of the plugin\'s RGBA32F, and a line under the picture says so. The sensor pass and the row table are as the plugin has them.',
     'The presets are this page\'s own combinations. The plugin ships no factory presets; every value is a real control at a real position, but the choice is ours. The "Identity" one is the plugin\'s neutral settings, which return the input byte for byte in the plugin\'s harness — here the browser\'s rounding is not the plugin\'s, so treat it as a picture, not a proof.',

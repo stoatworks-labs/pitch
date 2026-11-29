@@ -34,7 +34,9 @@
 namespace pitch::diag
 {
 
-/// Open the log file and record the plugin build, once per process.
+/// Open the log file and record the plugin build, once per process. It
+/// makes the log folder, so it is called from InitGL and never from the
+/// constructor, which must not touch the disk.
 void init();
 
 void info( const std::string& message );

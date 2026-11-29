@@ -27,6 +27,14 @@
 #                   --bayer     the mosaic samples each colour where it says
 #                   --negative  the checks can FAIL: a detuned overlap and a
 #                               swapped mosaic phase are caught
+#                   --clock     under Arena's clock (ms, jitter, three draws an
+#                               instant) the bands stand still at 60, crawl at
+#                               59.94 as on an exact clock, and every view of an
+#                               instant agrees
+#                   --glstate   the host's GL state survives every draw
+#   constructor   the first constructor takes microseconds and touches no disk.
+#   repeats       a picture under Arena's clock drawn once and three times an
+#                 instant, and on the exact clock: all three byte for byte.
 #   pipe          the fleet's --pipe frame format: a partial frame at EOF is
 #                 the end of the stream, and a cue naming no control is refused.
 #   sweep         does every control change the picture. A GLSL uniform whose
@@ -182,7 +190,7 @@ PITEST="$BUILD/pitest"
 
 for size in 320x180 1280x720; do
 	step "physics at $size"
-	for check in identity energy moire bands pwm faults bayer negative; do
+	for check in identity energy moire bands pwm faults bayer negative clock glstate; do
 		if out=$("$PITEST" --$check --size $size 2>&1); then
 			pass "pitest --$check: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
 		else
@@ -191,6 +199,42 @@ for size in 320x180 1280x720; do
 		fi
 	done
 done
+
+#---------------------------------------------------------------------------
+# A constructor must take microseconds and touch no disk: Arena constructs one
+# plugin while it deinitialises another, and a slow one is deleted mid-
+# instantiate. Its own process, because only the first constructor counts.
+#---------------------------------------------------------------------------
+step "constructor"
+if out=$("$PITEST" --construct --size 320x180 2>&1); then
+	pass "pitest --construct: $( printf '%s\n' "$out" | grep -v '^$' | head -1 )"
+else
+	fail "pitest --construct"
+	printf '%s\n' "$out" | sed 's/^/      /'
+fi
+
+#---------------------------------------------------------------------------
+# Arena draws each instant two or three times (preview, output, thumbnail),
+# sends milliseconds ~1e5 s in, and jitters. A picture rendered under that --
+# drawn once, and three times an instant -- must be the picture the exact
+# clock gives, byte for byte. Paced in real time, so the vote sees time pass.
+#---------------------------------------------------------------------------
+step "repeats"
+tmp=$( mktemp -d )
+"$PITEST" --out "$tmp/exact.png" --size 320x180 --frames 30 >/dev/null 2>&1
+"$PITEST" --out "$tmp/once.png" --size 320x180 --frames 30 --host-clock ms --jitter 1 >/dev/null 2>&1
+"$PITEST" --out "$tmp/thrice.png" --size 320x180 --frames 30 --host-clock ms --jitter 1 --repeat 3 >/dev/null 2>&1
+if [ -s "$tmp/once.png" ] && cmp -s "$tmp/once.png" "$tmp/thrice.png"; then
+	pass "Arena's clock, once vs three draws an instant: byte for byte"
+else
+	fail "Arena's clock, once vs three draws an instant: the pictures differ"
+fi
+if [ -s "$tmp/exact.png" ] && cmp -s "$tmp/exact.png" "$tmp/once.png"; then
+	pass "Arena's clock vs the exact clock: byte for byte"
+else
+	fail "Arena's clock vs the exact clock: the pictures differ"
+fi
+rm -rf "$tmp"
 
 #---------------------------------------------------------------------------
 # --pipe, in the fleet's frame format. Two and a half frames in must be exactly
@@ -293,6 +337,22 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'

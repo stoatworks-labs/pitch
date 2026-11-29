@@ -1,0 +1,167 @@
+{
+  "SW Pitch": {
+    "kind": "effect",
+    "uid": "PI01",
+    "keep": [
+      "Cabinet W",
+      "Cabinet H",
+      "Module Rows",
+      "Refresh Phase",
+      "Fault Seed",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Rolling Bands",
+        "params": {
+          "Pitch": 0.5,
+          "Fill Factor": 0.4737,
+          "LED Layout": "3-in-1 SMD",
+          "Refresh": 0.8,
+          "Scan Ratio": "1/16",
+          "Grey Bits": 12,
+          "PWM": "Conventional",
+          "Camera Scale": 0.1667,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": false,
+          "Shutter": 0.7614,
+          "Readout": 0.6021,
+          "Frame Rate": "59.94",
+          "Bayer On": true,
+          "Fault Rate": 0,
+          "Dead": 0.3,
+          "Dim": 0.5,
+          "Dead Row": 0.3,
+          "Bin Shift": 0.5
+        }
+      },
+      {
+        "name": "Coloured Moire",
+        "params": {
+          "Pitch": 0.0805,
+          "Fill Factor": 0.4737,
+          "LED Layout": "3-in-1 SMD",
+          "Refresh": 0.8,
+          "Scan Ratio": "1/16",
+          "Grey Bits": 12,
+          "PWM": "Conventional",
+          "Camera Scale": 0.4463,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": false,
+          "Shutter": 0.635,
+          "Readout": 0.6021,
+          "Frame Rate": "60",
+          "Bayer On": true,
+          "Fault Rate": 0,
+          "Dead": 0.3,
+          "Dim": 0.5,
+          "Dead Row": 0.3,
+          "Bin Shift": 0.5
+        }
+      },
+      {
+        "name": "Cheap Wall Fast Shutter",
+        "params": {
+          "Pitch": 0.5,
+          "Fill Factor": 0.3158,
+          "LED Layout": "3-in-1 SMD",
+          "Refresh": 0.4,
+          "Scan Ratio": "1/32",
+          "Grey Bits": 12,
+          "PWM": "Conventional",
+          "Camera Scale": 0.1667,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": false,
+          "Shutter": 0.8807,
+          "Readout": 0.8751,
+          "Frame Rate": "59.94",
+          "Bayer On": true,
+          "Fault Rate": 0,
+          "Dead": 0.3,
+          "Dim": 0.5,
+          "Dead Row": 0.3,
+          "Bin Shift": 0.5
+        }
+      },
+      {
+        "name": "Premium Wall",
+        "params": {
+          "Pitch": 0.5,
+          "Fill Factor": 0.4737,
+          "LED Layout": "3-in-1 SMD",
+          "Refresh": 1.0,
+          "Scan Ratio": "1/8",
+          "Grey Bits": 16,
+          "PWM": "Scrambled",
+          "Camera Scale": 0.1667,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": true,
+          "Shutter": 0.7614,
+          "Readout": 0.6021,
+          "Frame Rate": "59.94",
+          "Bayer On": true,
+          "Fault Rate": 0,
+          "Dead": 0.3,
+          "Dim": 0.5,
+          "Dead Row": 0.3,
+          "Bin Shift": 0.5
+        }
+      },
+      {
+        "name": "Chips Close Up",
+        "params": {
+          "Pitch": 0.5,
+          "Fill Factor": 0.2105,
+          "LED Layout": "Discrete RGB",
+          "Refresh": 0.8,
+          "Scan Ratio": "1/16",
+          "Grey Bits": 12,
+          "PWM": "Conventional",
+          "Camera Scale": 0.0,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": false,
+          "Shutter": 0.635,
+          "Readout": 0.6021,
+          "Frame Rate": "60",
+          "Bayer On": true,
+          "Fault Rate": 0,
+          "Dead": 0.3,
+          "Dim": 0.5,
+          "Dead Row": 0.3,
+          "Bin Shift": 0.5
+        }
+      },
+      {
+        "name": "Bad Day on the Wall",
+        "params": {
+          "Pitch": 0.5,
+          "Fill Factor": 0.4737,
+          "LED Layout": "3-in-1 SMD",
+          "Refresh": 0.8,
+          "Scan Ratio": "1/16",
+          "Grey Bits": 12,
+          "PWM": "Conventional",
+          "Camera Scale": 0.1667,
+          "Rotation": 0.5,
+          "Focus": 0,
+          "OLPF": false,
+          "Shutter": 0.635,
+          "Readout": 0.6021,
+          "Frame Rate": "60",
+          "Bayer On": true,
+          "Fault Rate": 0.35,
+          "Dead": 0.4,
+          "Dim": 0.7,
+          "Dead Row": 0.6,
+          "Bin Shift": 0.8
+        }
+      }
+    ]
+  }
+}

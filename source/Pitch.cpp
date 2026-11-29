@@ -1,8 +1,11 @@
 #include "Pitch.h"
 
+#include "ArenaPresets.h"
+
 #include "Controls.h"
 #include "Diag.h"
 #include "Drive.h"
+#include "GLState.h"
 #include "Shaders.h"
 
 #include <ffglex/FFGLScopedFBOBinding.h>
@@ -33,8 +36,18 @@ namespace
 /// Frames that must agree before the host's clock unit is settled.
 constexpr int kClockVotes = 4;
 
-/// Seconds of host time a single frame is allowed to advance the clock by.
+/// A step longer than this is not a frame: a seek, a stall or a bypass. The
+/// camera's clock starts again from the host's time rather than counting it.
 constexpr double kMaxFrameDelta = 0.25;
+
+/// A draw whose host time moved by less than this is the same instant drawn
+/// again, not a new frame: Resolume draws one instant for its preview, its
+/// output and a thumbnail. Half a millisecond is 2000 fps.
+constexpr double kRepeatSeconds = 0.0005;
+
+/// More repeats in a row than any host draws one instant for. Past this the
+/// clock is stuck, and every draw counts as a frame again.
+constexpr int kMaxRepeats = 8;
 
 const char* const kLayoutNames[] = { "3-in-1 SMD", "Discrete RGB" };
 const char* const kPwmNames[]    = { "Conventional", "Scrambled" };
@@ -74,6 +87,18 @@ void split( double u, float& whole, float& fraction )
 } // namespace
 
 //---------------------------------------------------------------------------
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	pitch::diag::init();
+	pitch::diag::info( message );
+}
+} // namespace
+
 Pitch::Pitch()
 {
 	SetMinInputs( 1 );
@@ -209,12 +234,22 @@ Pitch::Pitch()
 
 	FFGLLog::LogToHost( "Created Pitch effect" );
 
-	diag::init();
+	//No diag::init() here. A constructor has to take microseconds: Arena
+	//constructs a plugin on one thread while it deinitialises another, and a
+	//slow one is deleted mid-instantiate. The log folder is made in InitGL.
+
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
 FFResult Pitch::InitGL( const FFGLViewportStruct* vp )
 {
+	//The log, the first time any instance gets a context. Not in the
+	//constructor: see there.
+	diag::init();
+
 	//The GL strings first, and unconditionally: when a shader will not
 	//compile it is almost always the driver or the GL version, and knowing
 	//which machine reported what is most of the diagnosis.
@@ -320,6 +355,105 @@ double Pitch::nowSeconds()
 	return clockScale != 0.0 ? raw * clockScale : wallNow - wallStart;
 }
 
+//The camera's clock. Camera frame n begins at n / FrameRate, and frame n is
+//the host's frame n -- so the camera's time is an origin plus a WHOLE number
+//of camera frames, counted one per new host instant.
+//
+//It used to be `now / ( frameSeconds * frameRate )`: the host's absolute
+//time times a ratio measured from its frame deltas. Resolume's clock is
+//~1e5 s and its deltas jitter, so a ratio off by 1e-6 moved the camera by a
+//tenth of a second -- hundreds of refresh periods -- and the bands landed
+//somewhere new on every frame instead of standing still at 60 or crawling
+//at 59.94. Counting frames is exact whatever the host's jitter: at 60 on a
+//3840 Hz wall every frame is 64 whole periods on.
+//
+//The guards, in order:
+//  - a REPEAT (the same instant drawn again for the preview, the output, a
+//    thumbnail) does not advance anything, so every view of an instant
+//    shows the same bands;
+//  - a step backwards or longer than kMaxFrameDelta (a seek, a stall) starts
+//    the count again from the host's time;
+//  - the frame where the fallback clock hands over to the host's counts as
+//    one frame and nothing else: no step is ever taken ACROSS the two clocks;
+//  - a change of Frame Rate folds the frames counted so far into the origin,
+//    so the camera's time does not jump.
+double Pitch::cameraSeconds( double frameRate )
+{
+	const double now      = nowSeconds();
+	const bool hostTicks  = hostTimeSeen && hostTime >= 0.0;
+	const bool fromHost   = hostTicks && clockScale != 0.0;
+
+	//Is this a new instant? Before the vote has settled the host's unit,
+	//`now` is the fallback clock, which moves between two draws of the same
+	//instant; the host's own number does not, so that is what is compared.
+	bool candidate = false;
+	if( lastNow >= 0.0 )
+	{
+		if( hostTicks && !fromHost )
+			candidate = hostTime == lastHostRaw;
+		else if( fromHost == lastFromHost )
+		{
+			const double step = now - lastNow;
+			candidate         = step >= 0.0 && step < kRepeatSeconds;
+		}
+	}
+	bool repeated = false;
+	if( candidate )
+		repeated = ++repeatRun <= kMaxRepeats;
+	else
+		repeatRun = 0;
+	if( hostTicks )
+		lastHostRaw = hostTime;
+
+	if( frameRate != cameraRate )
+	{
+		if( cameraRate > 0.0 )
+			cameraOrigin += cameraFrames / cameraRate;
+		cameraFrames = 0.0;
+		cameraRate   = frameRate;
+	}
+
+	if( repeated )
+		return cameraOrigin + cameraFrames / cameraRate;
+
+	if( lastNow < 0.0 )
+	{
+		cameraOrigin = now;
+		cameraFrames = 0.0;
+	}
+	else if( fromHost != lastFromHost || ( hostTicks && !fromHost ) )
+	{
+		//The hand-over between clocks, or a new host instant while its unit
+		//is still being voted on: one frame. Nothing measured across two
+		//different clocks is a frame period.
+		cameraFrames += 1.0;
+	}
+	else
+	{
+		const double dt = now - lastNow;
+		if( dt < 0.0 || dt > kMaxFrameDelta )
+		{
+			cameraOrigin = now;
+			cameraFrames = 0.0;
+		}
+		else
+		{
+			if( dt > 0.0 )
+			{
+				const double delta = std::clamp( dt, 1.0 / 240.0, 1.0 / 10.0 );
+				frameSeconds       = periodSeen ? frameSeconds + ( delta - frameSeconds ) * 0.15 : delta;
+				periodSeen         = true;
+			}
+			//One host frame, or several when the host dropped some. A stuck
+			//clock counted again after kMaxRepeats is dt 0: one frame a draw.
+			cameraFrames += std::max( 1.0, std::round( dt / frameSeconds ) );
+		}
+	}
+	lastNow      = now;
+	lastFromHost = fromHost;
+	return cameraOrigin + cameraFrames / cameraRate;
+}
+
 //---------------------------------------------------------------------------
 FFResult Pitch::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 {
@@ -333,28 +467,24 @@ FFResult Pitch::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const int width  = static_cast< int >( input.Width );
 	const int height = static_cast< int >( input.Height );
 
-	//The host's viewport, read before anything of ours changes it. Every
-	//pass into a buffer sizes the viewport to that buffer, and nothing in
-	//the SDK puts a viewport back -- ScopedFBOBinding restores the
-	//framebuffer binding and only that.
-	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
-	glGetIntegerv( GL_VIEWPORT, hostViewport );
+	//Everything of the host's this draw touches, put back on every way out.
+	//Its viewport is also where the final pass lands: every pass into a
+	//buffer sizes the viewport to that buffer, and nothing in the SDK puts
+	//one back -- ScopedFBOBinding restores the framebuffer binding and only
+	//that.
+	const HostGLState hostState;
+	const GLint* const hostViewport = hostState.viewport;
 
 	//---------------------------------------------------------------------
-	// The clock, and the frame period measured from it.
+	// The camera's clock: whole camera frames, one per new host instant.
 	//---------------------------------------------------------------------
-	const double now = nowSeconds();
-	if( lastNow >= 0.0 && now > lastNow )
-	{
-		const double dt    = std::min( now - lastNow, kMaxFrameDelta );
-		const double delta = std::clamp( dt, 1.0 / 240.0, 1.0 / 10.0 );
-		frameSeconds += ( delta - frameSeconds ) * 0.15;
-	}
-	lastNow = now;
+	const double frameRate  = controls::FrameRateHz( params[ PT_FRAME_RATE ] );
+	const double cameraTime = cameraSeconds( frameRate );
 
 	if( ++clockFrames == 60 )
-		diag::info( "host clock at frame 60: raw=" + std::to_string( hostTime ) + " scale=" + std::to_string( clockScale )
-		            + " seconds=" + std::to_string( now ) + " frame=" + std::to_string( frameSeconds ) );
+		diag::info( "host clock at frame 60: raw=" + std::to_string( hostTimeSeen ? hostTime : -1.0 ) + " scale="
+		            + std::to_string( clockScale ) + " seconds=" + std::to_string( lastNow )
+		            + " frame=" + std::to_string( frameSeconds ) + " camera frames=" + std::to_string( cameraFrames ) );
 
 	//---------------------------------------------------------------------
 	// What the controls say.
@@ -378,7 +508,6 @@ FFResult Pitch::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const bool olpf         = params[ PT_OLPF ] > 0.5f;
 	const double shutter    = controls::ShutterSeconds( params[ PT_SHUTTER ] );
 	const double readout    = controls::ReadoutSeconds( params[ PT_READOUT ] );
-	const double frameRate  = controls::FrameRateHz( params[ PT_FRAME_RATE ] );
 	const bool bayer        = params[ PT_BAYER ] > 0.5f;
 
 	const float faultRate = controls::FaultRate( params[ PT_FAULT_RATE ] );
@@ -429,15 +558,14 @@ FFResult Pitch::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// Time, in sub-periods, per row, in double.
 	//
 	// The camera's frame n begins at n / FrameRate of real time, and frame n
-	// is the host's frame n, so camera time is host time scaled by the ratio
-	// of the two rates. The wall's pulse train has run since time zero at
-	// Refresh; only the phase at this frame matters, so the whole number of
-	// sub-periods elapsed is dropped here, in double, and every row's window
-	// is then a small number. Resolume's clock has been seen at 499,217 s,
-	// where a float resolves to 0.03 s; nothing absolute crosses into GLSL.
+	// is the host's frame n (cameraSeconds counts them). The wall's pulse
+	// train has run since time zero at Refresh; only the phase at this frame
+	// matters, so the whole number of sub-periods elapsed is dropped here, in
+	// double, and every row's window is then a small number. Resolume's clock
+	// has been seen at 499,217 s, where a float resolves to 0.03 s; nothing
+	// absolute crosses into GLSL.
 	//---------------------------------------------------------------------
 	const double subPeriod   = 1.0 / ( refreshHz * subPeriods );
-	const double cameraTime  = now / ( frameSeconds * frameRate );
 	const double frameStart  = cameraTime / subPeriod + refreshPhase * subPeriods;
 	const double phase0      = frameStart - std::floor( frameStart );
 	const double rowStep     = ( readout / height ) / subPeriod;

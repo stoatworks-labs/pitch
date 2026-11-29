@@ -23,11 +23,23 @@
 		pitest --bayer                  the mosaic samples each colour where it says
 		pitest --negative               the checks above can FAIL: a detuned overlap
 		                                integral and a swapped Bayer phase are caught
+		pitest --clock                  under Arena's clock and draw pattern the bands
+		                                stand still at 60 and crawl at 59.94 exactly as
+		                                on an exact clock; every view of an instant agrees
+		pitest --construct              the first constructor takes microseconds and
+		                                touches no disk
+		pitest --glstate                the host's GL state survives every draw
 		pitest --bench                  the render cost
 		pitest --pipe                   raw frames in, raw frames out
 
 	Every check drives a synthetic 60 fps clock through `SetTime`, so one host
-	frame is exactly 16.667 ms. Run each at two rasters at least -- the one you
+	frame is exactly 16.667 ms -- except `--clock`, which is about Arena's.
+	`--repeat N` draws every frame N times at the same host time, as Resolume
+	does for its preview, output and thumbnails; `--host-clock ms` sends
+	milliseconds from Arena's measured 88,113,550 and lets the plugin vote on
+	the unit; `--jitter MS` moves each frame's time. All three apply to
+	everything, so `--out f.png --host-clock ms --repeat 3` is a picture
+	under Arena's clock and draw pattern. Run each at two rasters at least -- the one you
 	develop at and 320x180, which is what CI uses; a check that holds at one
 	raster only is a check that was fitted to it.
 
@@ -51,12 +63,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -418,6 +435,40 @@ bool set( Pitch& plugin, const char* name, float value )
 }
 
 //---------------------------------------------------------------------------
+// The host's draw pattern and clock, for every session (`--repeat`,
+// `--host-clock`, `--jitter`).
+//---------------------------------------------------------------------------
+
+/// Draws per frame at the same host time. Resolume draws one instant two or
+/// three times -- preview, output, a thumbnail -- and a plugin that steps
+/// per DRAW rather than per elapsed time runs fast under it while every
+/// single-draw harness passes.
+int g_repeat = 1;
+
+/// `--host-clock ms`: SetTime in milliseconds from where Arena 7.29 on a Mac
+/// was measured (88,113,550 ms), the unit left to the plugin's own vote, and
+/// the frames paced in real time so the vote can see the wall clock move.
+/// The default declares seconds, which is exact and instant.
+bool g_hostMillis = false;
+
+/// `--jitter MS`: each frame's host time moved by up to this many
+/// milliseconds either way, deterministically. Arena's clock is real time,
+/// not a frame counter: its fractional milliseconds say so.
+double g_jitterMs = 0.0;
+
+/// Arena 7.29's clock on this Mac a minute after a fresh launch.
+constexpr double kArenaStartMs = 88113550.0;
+
+/// A deterministic offset in [-1, 1] for frame n.
+double jitterUnit( int n )
+{
+	uint32_t h = static_cast< uint32_t >( n ) * 747796405u + 2891336453u;
+	h          = ( ( h >> ( ( h >> 28u ) + 4u ) ) ^ h ) * 277803737u;
+	h          = ( h >> 22u ) ^ h;
+	return static_cast< double >( h >> 8u ) / 8388608.0 - 1.0;
+}
+
+//---------------------------------------------------------------------------
 // A session: the plugin, its input and output, and the clock that drives it.
 //---------------------------------------------------------------------------
 struct Session
@@ -430,6 +481,15 @@ struct Session
 	/// checks read float so their tolerances can be float-derived; the
 	/// identity check reads 8-bit because 8-bit is the claim.
 	bool floatOutput = false;
+
+	int repeat        = g_repeat;
+	bool hostMillis   = g_hostMillis;
+	double jitterMs   = g_jitterMs;
+	/// Called just before and just after every draw (every repeat), inside
+	/// the host's framebuffer, for the checks that look at one draw at a time.
+	std::function< void( int frame, int draw ) > beforeDraw;
+	std::function< void( int frame, int draw ) > afterDraw;
+	std::chrono::steady_clock::time_point paceStart;
 
 	GLuint sourceTexture = 0;
 	GLuint outputTexture = 0;
@@ -468,30 +528,54 @@ struct Session
 		return true;
 	}
 
-	/// Render one frame of `pixels` (top row first) at frame number `frame`.
+	/// Render one frame of `pixels` (top row first) at frame number `frame`,
+	/// drawn `repeat` times at the same host time.
 	bool render( int frame, const std::vector< unsigned char >& pixels )
 	{
 		const double seconds = static_cast< double >( frame ) / fps;
 
-		//A synthetic clock, and it has to be synthetic: left to the wall
-		//clock the harness renders a hundred frames in a few milliseconds,
-		//so no time passes and the bands never roll. The unit is declared
-		//rather than inferred.
-		plugin.SetClockScaleForTest( 1.0 );
-		plugin.SetTime( seconds );
+		if( hostMillis )
+		{
+			//Arena's clock: milliseconds, ~1e5 s in, real time with jitter,
+			//and nothing declared -- the plugin votes on the unit itself, so
+			//the wall clock has to move between frames the way it does in a
+			//host. Frame n is drawn no earlier than n / fps after frame 0.
+			if( frame == 0 )
+				paceStart = std::chrono::steady_clock::now();
+			std::this_thread::sleep_until( paceStart + std::chrono::duration< double >( seconds ) );
+			const double jitter = frame > 0 ? jitterMs * jitterUnit( frame ) : 0.0;
+			plugin.SetTime( kArenaStartMs + seconds * 1000.0 + jitter );
+		}
+		else
+		{
+			//A synthetic clock, and it has to be synthetic: left to the wall
+			//clock the harness renders a hundred frames in a few
+			//milliseconds, so no time passes and the bands never roll. The
+			//unit is declared rather than inferred.
+			plugin.SetClockScaleForTest( 1.0 );
+			plugin.SetTime( seconds + ( frame > 0 ? jitterMs * 0.001 * jitterUnit( frame ) : 0.0 ) );
+		}
 
 		const std::vector< unsigned char > flipped = flipRows( pixels, width, height );
 		glBindTexture( GL_TEXTURE_2D, sourceTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data() );
 		glBindTexture( GL_TEXTURE_2D, 0 );
 
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		const bool ok = plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
-		if( !ok )
-			std::fprintf( stderr, "ProcessOpenGL failed on frame %d\n", frame );
+		bool ok = true;
+		for( int draw = 0; draw < std::max( 1, repeat ) && ok; ++draw )
+		{
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( beforeDraw )
+				beforeDraw( frame, draw );
+			ok = plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+			if( !ok )
+				std::fprintf( stderr, "ProcessOpenGL failed on frame %d\n", frame );
+			else if( afterDraw )
+				afterDraw( frame, draw );
+		}
 		return ok;
 	}
 
@@ -1356,6 +1440,455 @@ int runBayer( int width, int height, int phase = 0, bool quiet = false )
 // A check that cannot fail is not a check. Each of these perturbs the model
 // and asserts that the check catches it.
 //---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// --clock
+//
+// The bands under ARENA'S clock and draw pattern, against the same render
+// on the harness's exact one. Arena sends SetTime in milliseconds, ~1e5 s
+// in, as real time that jitters, and draws each instant two or three times
+// (preview, output, thumbnail). Here: milliseconds from the measured
+// 88,113,550, +-1 ms of jitter, three draws per instant, the unit left to
+// the plugin's own vote, the frames paced in real time.
+//
+// A 1200 Hz wall, a 20 ms readout and a 1.25-period shutter put exactly 24
+// bands down the frame, so the DFT at bin 24 of a column is the bands, and
+// its phase is where they are. Three claims:
+//
+//   - every repeat draw of an instant is the first draw of it, exactly;
+//   - at 60 fps on a 60 fps host (1200 / 60 = 20 whole periods a frame) the
+//     bands stand still: each frame is the last one to 1e-4;
+//   - at 59.94 they crawl by the reference's step every frame, to 1e-3 rad
+//     -- 2 pi frac( 1200 / 59.94 ) = 0.126 rad, whatever the host's jitter.
+//
+// Frames before kClockSettle are not measured: the vote takes four frames
+// and the hand-over to the host's clock happens there. The vote must have
+// settled on milliseconds, or the check has not reached the host's path.
+//---------------------------------------------------------------------------
+std::complex< double > dftBin( const std::vector< double >& signal, int bin )
+{
+	const size_t n = signal.size();
+	const double m = mean( signal );
+	std::complex< double > sum( 0.0, 0.0 );
+	for( size_t i = 0; i < n; ++i )
+	{
+		const double a = -2.0 * M_PI * static_cast< double >( bin ) * static_cast< double >( i ) / static_cast< double >( n );
+		sum += ( signal[ i ] - m ) * std::complex< double >( std::cos( a ), std::sin( a ) );
+	}
+	return sum;
+}
+
+double wrapAngle( double a )
+{
+	while( a > M_PI )
+		a -= 2.0 * M_PI;
+	while( a <= -M_PI )
+		a += 2.0 * M_PI;
+	return a;
+}
+
+double maxAbsDiff( const std::vector< float >& a, const std::vector< float >& b )
+{
+	double worst = 0.0;
+	for( size_t i = 0; i < a.size() && i < b.size(); ++i )
+		worst = std::max( worst, static_cast< double >( std::fabs( a[ i ] - b[ i ] ) ) );
+	return worst;
+}
+
+int runClock( int width, int height, bool quiet = false )
+{
+	constexpr double kWallHz   = 1200.0;
+	constexpr int kFrames      = 36;
+	constexpr int kClockSettle = 10;
+	const int column           = width / 2;
+	const int bin              = static_cast< int >( std::lround( kReadoutSec * kWallHz ) );
+
+	struct Case
+	{
+		const char* name;
+		float frameRateIndex;
+		bool locked;
+	};
+	const Case cases[] = {
+		{ "60 on a 60 host   ", 7.0f, true },
+		{ "59.94 on a 60 host", 6.0f, false },
+	};
+
+	if( height < 2 * bin + 2 )
+	{
+		std::printf( "clock: needs at least %d rows for %d bands\n", 2 * bin + 2, bin );
+		return 1;
+	}
+
+	struct Run
+	{
+		std::vector< double > phase;          ///< per frame, of the first draw
+		std::vector< std::vector< float > > frames;
+		int repeatMismatches = 0;
+		double worstRepeat   = 0.0;
+		double scale         = 0.0;
+	};
+
+	auto run = [ & ]( const Case& c, bool arena, Run& out ) {
+		Session session;
+		session.floatOutput = true;
+		session.hostMillis  = arena;
+		session.jitterMs    = arena ? 1.0 : 0.0;
+		session.repeat      = arena ? 3 : 1;
+		baseline( session.plugin, width, height );
+		set( session.plugin, "Refresh", controls::RefreshParam( static_cast< float >( kWallHz ) ) );
+		set( session.plugin, "Shutter", controls::ShutterParam( static_cast< float >( 1.25 / kWallHz ) ) );
+		set( session.plugin, "Frame Rate", c.frameRateIndex );
+
+		std::vector< float > first;
+		session.afterDraw = [ & ]( int, int draw ) {
+			std::vector< float > image = session.readBackFloat();
+			if( draw == 0 )
+			{
+				first = std::move( image );
+				return;
+			}
+			const double d = maxAbsDiff( first, image );
+			out.worstRepeat = std::max( out.worstRepeat, d );
+			if( d > 0.0 )
+				++out.repeatMismatches;
+		};
+		if( !session.begin( width, height ) )
+			return false;
+
+		const std::vector< unsigned char > flat = buildFlat( width, height, 128 );
+		for( int frame = 0; frame < kFrames; ++frame )
+		{
+			if( !session.render( frame, flat ) )
+				return false;
+			out.phase.push_back( std::arg( dftBin( columnProfile( first, width, height, column, 0 ), bin ) ) );
+			out.frames.push_back( first );
+		}
+		out.scale = session.plugin.ClockScaleForTest();
+		session.end();
+		return true;
+	};
+
+	int failures = 0;
+	for( const Case& c : cases )
+	{
+		Run reference, arena;
+		if( !run( c, false, reference ) || !run( c, true, arena ) )
+			return 1;
+
+		double worstStep = 0.0, worstStill = 0.0, step = 0.0;
+		for( int n = kClockSettle; n < kFrames; ++n )
+		{
+			const double want = wrapAngle( reference.phase[ n ] - reference.phase[ n - 1 ] );
+			const double got  = wrapAngle( arena.phase[ n ] - arena.phase[ n - 1 ] );
+			worstStep         = std::max( worstStep, std::fabs( wrapAngle( got - want ) ) );
+			worstStill        = std::max( worstStill, maxAbsDiff( arena.frames[ n ], arena.frames[ n - 1 ] ) );
+			step              = want;
+		}
+
+		const bool voted   = std::fabs( arena.scale - 0.001 ) < 1e-12;
+		const bool repeats = arena.repeatMismatches == 0;
+		const bool moves   = worstStep <= 1e-3;
+		const bool still   = !c.locked || worstStill <= 1e-4;
+		const bool ok      = voted && repeats && moves && still;
+		if( !quiet )
+		{
+			std::printf( "clock %s: unit voted %s; repeat draws differing %d (worst %.2e); band step %.4f rad/frame, worst "
+			             "error %.2e (<= 1e-3)",
+			             c.name, voted ? "ms" : "NOT ms", arena.repeatMismatches, arena.worstRepeat, step, worstStep );
+			if( c.locked )
+				std::printf( "; frame-to-frame %.2e (<= 1e-4)", worstStill );
+			std::printf( "  %s\n", verdict( ok ) );
+		}
+		if( !ok )
+			++failures;
+	}
+
+	if( !quiet )
+		std::printf( "%s\n", failures == 0 ? "clock: under Arena's clock the bands stand still at 60 and crawl at 59.94 as on an exact one, "
+		                                     "and every view of an instant agrees"
+		                                   : "clock: FAILURES" );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --construct
+//
+// A constructor must take microseconds and touch no disk: Arena 7.29
+// constructs one plugin on a thread while it deinitialises another, and the
+// SDK's prototype is deleted mid-instantiateGL when a constructor is slow.
+// The log folder is pointed at a path that does not exist; after the FIRST
+// constructor in the process it must still not exist, and after InitGL it
+// must hold the log. The time is reported against 1 ms -- microseconds
+// claimed, a thousand of them allowed on a loaded machine; the shell the
+// old diag::init ran cost several.
+//
+// Must be the first Pitch this process makes, so main runs it first.
+//---------------------------------------------------------------------------
+bool exists( const std::string& path )
+{
+	struct stat st;
+	return ::stat( path.c_str(), &st ) == 0;
+}
+
+int runConstruct( int width, int height )
+{
+	char base[] = "/tmp/pitest-construct-XXXXXX";
+	if( ::mkdtemp( base ) == nullptr )
+	{
+		std::printf( "construct: could not make a temporary folder\n" );
+		return 1;
+	}
+	const std::string logDir = std::string( base ) + "/logs/pitch";
+	::setenv( "PITCH_LOG_DIR", logDir.c_str(), 1 );
+
+	const auto start = std::chrono::steady_clock::now();
+	Session* session = new Session;
+	const auto end   = std::chrono::steady_clock::now();
+	const double us  = std::chrono::duration< double, std::micro >( end - start ).count();
+
+	const bool untouched = !exists( std::string( base ) + "/logs" );
+	const bool fast      = us < 1000.0;
+
+	//InitGL makes the folder and writes the log's first line there.
+	bool logged = false;
+	std::vector< std::string > made;
+	if( session->begin( width, height ) )
+	{
+		if( DIR* dir = ::opendir( logDir.c_str() ) )
+		{
+			while( const dirent* entry = ::readdir( dir ) )
+				if( std::strncmp( entry->d_name, "pitch.", 6 ) == 0 )
+					made.push_back( logDir + "/" + entry->d_name );
+			::closedir( dir );
+		}
+		logged = !made.empty();
+		session->end();
+	}
+	delete session;
+	::unsetenv( "PITCH_LOG_DIR" );
+	for( const std::string& file : made )
+		::unlink( file.c_str() );
+	::rmdir( logDir.c_str() );
+	::rmdir( ( std::string( base ) + "/logs" ).c_str() );
+	::rmdir( base );
+
+	const bool ok = untouched && fast && logged;
+	std::printf( "construct: first constructor %.0f us (< 1000); log folder %s by the constructor, %s by InitGL  %s\n", us,
+	             untouched ? "untouched" : "CREATED", logged ? "created" : "NOT created", verdict( ok ) );
+	std::printf( "%s\n", ok ? "construct: the constructor takes microseconds and touches no disk; the log arrives at InitGL"
+	                        : "construct: FAILURES" );
+	return ok ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --glstate
+//
+// The host's GL state survives every draw. Before each draw the context is
+// put in a state of the host's choosing, after it every difference is
+// counted by name. Two hosts:
+//
+//   default   FFGL's default bindings (every texture unit 0, unit 0 active,
+//             no program, no array), plus values the plugin has no business
+//             touching: a clear colour and the pack and unpack alignments.
+//   dirty     every binding something else -- a texture on units 0 to 3,
+//             unit 2 active, a program, a vertex array, an array buffer --
+//             with blend and scissor enabled. FFGL says a host will not do
+//             this; the plugin puts it all back anyway, and the picture must
+//             be the one the default host gets.
+//
+// Bayer on and off (the two final passes bind different units) over three
+// frames each, the first of which allocates every buffer.
+//---------------------------------------------------------------------------
+GLuint compileProgram()
+{
+	const char* vs = "#version 410 core\nvoid main(){ gl_Position = vec4( 0.0 ); }\n";
+	const char* fs = "#version 410 core\nout vec4 c;\nvoid main(){ c = vec4( 1.0 ); }\n";
+	const GLuint v = glCreateShader( GL_VERTEX_SHADER );
+	glShaderSource( v, 1, &vs, nullptr );
+	glCompileShader( v );
+	const GLuint f = glCreateShader( GL_FRAGMENT_SHADER );
+	glShaderSource( f, 1, &fs, nullptr );
+	glCompileShader( f );
+	const GLuint p = glCreateProgram();
+	glAttachShader( p, v );
+	glAttachShader( p, f );
+	glLinkProgram( p );
+	glDeleteShader( v );
+	glDeleteShader( f );
+	return p;
+}
+
+int runGlState( int width, int height )
+{
+	constexpr int kUnits             = 4;
+	constexpr GLfloat kHostClear[ 4 ] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	constexpr GLint kHostPack         = 8;
+	constexpr GLint kHostUnpack       = 2;
+
+	GLuint hostTextures[ kUnits ] = {};
+	glGenTextures( kUnits, hostTextures );
+	for( GLuint t : hostTextures )
+	{
+		glBindTexture( GL_TEXTURE_2D, t );
+		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr );
+	}
+	glBindTexture( GL_TEXTURE_2D, 0 );
+	const GLuint hostProgram = compileProgram();
+	GLuint hostVAO = 0, hostBuffer = 0;
+	glGenVertexArrays( 1, &hostVAO );
+	glGenBuffers( 1, &hostBuffer );
+
+	struct Host
+	{
+		const char* name;
+		bool dirty;
+	};
+	const Host hosts[] = { { "default", false }, { "dirty  ", true } };
+
+	int failures = 0;
+	std::vector< unsigned char > pictures[ 2 ][ 2 ];
+	for( int h = 0; h < 2; ++h )
+	{
+		const Host& host = hosts[ h ];
+		std::map< std::string, int > leaks;
+		int draws = 0;
+
+		for( int bayer = 0; bayer < 2; ++bayer )
+		{
+			Session session;
+			GLint wantFBO = 0;
+			auto setHost  = [ & ]( int, int ) {
+				while( glGetError() != GL_NO_ERROR )
+				{
+				}
+				glGetIntegerv( GL_FRAMEBUFFER_BINDING, &wantFBO );
+				glClearColor( kHostClear[ 0 ], kHostClear[ 1 ], kHostClear[ 2 ], kHostClear[ 3 ] );
+				glPixelStorei( GL_PACK_ALIGNMENT, kHostPack );
+				glPixelStorei( GL_UNPACK_ALIGNMENT, kHostUnpack );
+				for( int unit = kUnits - 1; unit >= 0; --unit )
+				{
+					glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+					glBindTexture( GL_TEXTURE_2D, host.dirty ? hostTextures[ unit ] : 0 );
+				}
+				glActiveTexture( host.dirty ? GL_TEXTURE2 : GL_TEXTURE0 );
+				glUseProgram( host.dirty ? hostProgram : 0 );
+				glBindVertexArray( host.dirty ? hostVAO : 0 );
+				glBindBuffer( GL_ARRAY_BUFFER, host.dirty ? hostBuffer : 0 );
+				if( host.dirty )
+				{
+					glEnable( GL_BLEND );
+					glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
+					glEnable( GL_SCISSOR_TEST );
+					glScissor( 0, 0, width, height );
+				}
+				else
+				{
+					glDisable( GL_BLEND );
+					glBlendFunc( GL_ONE, GL_ZERO );
+					glDisable( GL_SCISSOR_TEST );
+				}
+			};
+			auto compare = [ & ]( int, int ) {
+				++draws;
+				GLint v = 0;
+				GLfloat clear[ 4 ] = {};
+				if( glGetError() != GL_NO_ERROR )
+					++leaks[ "GL error" ];
+				glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &v );
+				if( v != wantFBO )
+					++leaks[ "draw framebuffer" ];
+				glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &v );
+				if( v != wantFBO )
+					++leaks[ "read framebuffer" ];
+				GLint viewport[ 4 ] = {};
+				glGetIntegerv( GL_VIEWPORT, viewport );
+				if( viewport[ 0 ] != 0 || viewport[ 1 ] != 0 || viewport[ 2 ] != width || viewport[ 3 ] != height )
+					++leaks[ "viewport" ];
+				glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
+				if( std::memcmp( clear, kHostClear, sizeof( clear ) ) != 0 )
+					++leaks[ "clear colour" ];
+				glGetIntegerv( GL_PACK_ALIGNMENT, &v );
+				if( v != kHostPack )
+					++leaks[ "pack alignment" ];
+				glGetIntegerv( GL_UNPACK_ALIGNMENT, &v );
+				if( v != kHostUnpack )
+					++leaks[ "unpack alignment" ];
+				if( glIsEnabled( GL_BLEND ) != ( host.dirty ? GL_TRUE : GL_FALSE ) )
+					++leaks[ "blend enable" ];
+				glGetIntegerv( GL_BLEND_SRC_RGB, &v );
+				if( v != ( host.dirty ? GL_SRC_ALPHA : GL_ONE ) )
+					++leaks[ "blend function" ];
+				if( glIsEnabled( GL_SCISSOR_TEST ) != ( host.dirty ? GL_TRUE : GL_FALSE ) )
+					++leaks[ "scissor enable" ];
+				glGetIntegerv( GL_CURRENT_PROGRAM, &v );
+				if( static_cast< GLuint >( v ) != ( host.dirty ? hostProgram : 0u ) )
+					++leaks[ "program" ];
+				glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &v );
+				if( static_cast< GLuint >( v ) != ( host.dirty ? hostVAO : 0u ) )
+					++leaks[ "vertex array" ];
+				glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &v );
+				if( static_cast< GLuint >( v ) != ( host.dirty ? hostBuffer : 0u ) )
+					++leaks[ "array buffer" ];
+				glGetIntegerv( GL_ACTIVE_TEXTURE, &v );
+				if( v != static_cast< GLint >( host.dirty ? GL_TEXTURE2 : GL_TEXTURE0 ) )
+					++leaks[ "active texture unit" ];
+				for( int unit = 0; unit < kUnits; ++unit )
+				{
+					glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+					glGetIntegerv( GL_TEXTURE_BINDING_2D, &v );
+					if( static_cast< GLuint >( v ) != ( host.dirty ? hostTextures[ unit ] : 0u ) )
+						++leaks[ "texture on unit " + std::to_string( unit ) ];
+				}
+				//What the next draw would have found, had nothing been wrong.
+				glActiveTexture( host.dirty ? GL_TEXTURE2 : GL_TEXTURE0 );
+			};
+
+			baseline( session.plugin, width, height );
+			set( session.plugin, "Pitch", 0.5f );//a wall smaller than the picture, so the wall pass has its own size
+			set( session.plugin, "Bayer On", static_cast< float >( bayer ) );
+			session.beforeDraw = setHost;
+			session.afterDraw  = compare;
+			if( !session.begin( width, height ) )
+				return 1;
+			for( int frame = 0; frame < 3; ++frame )
+				if( !session.render( frame, buildCard( width, height, frame ) ) )
+					return 1;
+			glDisable( GL_BLEND );
+			glDisable( GL_SCISSOR_TEST );
+			glUseProgram( 0 );
+			glBindVertexArray( 0 );
+			glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+			pictures[ h ][ bayer ] = session.readBack();
+			session.end();
+		}
+
+		int total = 0;
+		std::string named;
+		for( const auto& leak : leaks )
+		{
+			total += leak.second;
+			named += ( named.empty() ? "" : ", " ) + leak.first + " x" + std::to_string( leak.second );
+		}
+		const bool samePicture = !host.dirty || ( pictures[ 1 ][ 0 ] == pictures[ 0 ][ 0 ] && pictures[ 1 ][ 1 ] == pictures[ 0 ][ 1 ] );
+		const bool ok          = total == 0 && samePicture;
+		std::printf( "glstate %s host: %d draws, %d left changed%s%s%s; picture %s  %s\n", host.name, draws, total,
+		             named.empty() ? "" : " (", named.c_str(), named.empty() ? "" : ")",
+		             host.dirty ? ( samePicture ? "the default host's" : "DIFFERENT from the default host's" ) : "(the reference)",
+		             verdict( ok ) );
+		if( !ok )
+			++failures;
+	}
+
+	glDeleteTextures( kUnits, hostTextures );
+	glDeleteProgram( hostProgram );
+	glDeleteVertexArrays( 1, &hostVAO );
+	glDeleteBuffers( 1, &hostBuffer );
+
+	std::printf( "%s\n", failures == 0 ? "glstate: the host's GL state is as it left it after every draw, Bayer on and off"
+	                                   : "glstate: FAILURES" );
+	return failures;
+}
+
 int runNegative( int width, int height )
 {
 	struct Control
@@ -1551,6 +2084,16 @@ void usage()
 		"  --identity        the neutral settings return the input byte for byte\n"
 		"  --bayer           the mosaic samples each colour where it says\n"
 		"  --negative        the checks can fail: a detuned overlap and a swapped phase are caught\n"
+		"  --clock           under Arena's clock (ms, jitter, 3 draws an instant) the bands stand still\n"
+		"                    at 60, crawl at 59.94 as on an exact clock, and every view agrees\n"
+		"  --construct       the first constructor takes microseconds and touches no disk\n"
+		"  --glstate         the host's GL state survives every draw, Bayer on and off\n"
+		"  --repeat N        draw every frame N times at the same host time (Resolume's preview,\n"
+		"                    output and thumbnail); applies to everything\n"
+		"  --host-clock U    ms: SetTime in milliseconds from Arena's measured 88,113,550, the unit\n"
+		"                    left to the plugin's vote, frames paced in real time; s (default): seconds,\n"
+		"                    declared\n"
+		"  --jitter MS       move each frame's host time by up to MS milliseconds either way\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
 		"  --pipe            raw RGBA frames on stdin, raw RGBA frames on stdout\n"
 		"  --script PATH     parameter cues for --pipe: 'frame Name Value'\n"
@@ -1620,9 +2163,27 @@ int main( int argc, char** argv )
 			wantBench = true;
 		else if( argument == "--pipe" )
 			wantPipe = true;
+		else if( argument == "--repeat" && hasNext )
+			g_repeat = std::atoi( argv[ ++i ] );
+		else if( argument == "--jitter" && hasNext )
+			g_jitterMs = std::strtod( argv[ ++i ], nullptr );
+		else if( argument == "--host-clock" && hasNext )
+		{
+			const std::string unit = argv[ ++i ];
+			if( unit != "ms" && unit != "s" )
+			{
+				std::fprintf( stderr, "--host-clock wants ms or s\n" );
+				return 2;
+			}
+			g_hostMillis = unit == "ms";
+		}
 		else if( argument == "--moire" || argument == "--bands" || argument == "--pwm" || argument == "--energy"
-		         || argument == "--faults" || argument == "--identity" || argument == "--bayer" || argument == "--negative" )
+		         || argument == "--faults" || argument == "--identity" || argument == "--bayer" || argument == "--negative"
+		         || argument == "--clock" || argument == "--glstate" )
 			checks.push_back( argument );
+		else if( argument == "--construct" )
+			//The first Pitch this process makes, or it measures nothing.
+			checks.insert( checks.begin(), argument );
 		else
 		{
 			std::fprintf( stderr, "unknown argument: %s\n", argument.c_str() );
@@ -1631,9 +2192,9 @@ int main( int argc, char** argv )
 		}
 	}
 
-	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 )
+	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 || g_repeat <= 0 || g_jitterMs < 0.0 )
 	{
-		std::fprintf( stderr, "width, height, frames and fps must all be positive\n" );
+		std::fprintf( stderr, "width, height, frames, fps and repeat must all be positive, and jitter not negative\n" );
 		return 2;
 	}
 
@@ -1684,6 +2245,12 @@ int main( int argc, char** argv )
 				result = runBayer( width, height );
 			else if( check == "--negative" )
 				result = runNegative( width, height );
+			else if( check == "--clock" )
+				result = runClock( width, height );
+			else if( check == "--construct" )
+				result = runConstruct( width, height );
+			else if( check == "--glstate" )
+				result = runGlState( width, height );
 			failures += result;
 			std::printf( "\n" );
 		}

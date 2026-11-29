@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Pitch
-    VERSION 0.1.0
+    VERSION 0.1.1
     LANGUAGES CXX
 )
 
@@ -74,18 +74,28 @@ add_library(pitch_core OBJECT
     source/Controls.cpp
     source/Drive.h
     source/Drive.cpp
+    source/GLState.h
     source/PassBuffer.h
     source/PassBuffer.cpp
     source/Shaders.h
     source/Shaders.cpp
     source/Pitch.h
     source/Pitch.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(pitch_core PUBLIC source)
 target_link_libraries(pitch_core PUBLIC ffgl::sdk)
 target_compile_definitions(pitch_core PUBLIC PITCH_VERSION="${PROJECT_VERSION}")
 set_target_properties(pitch_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# PI01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(pitch_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" PI01)
 
 find_package(Threads REQUIRED)
 target_link_libraries(pitch_core PUBLIC Threads::Threads)
