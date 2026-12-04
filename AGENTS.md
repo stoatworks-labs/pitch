@@ -20,7 +20,7 @@ for `PassBuffer`, the sweep, `verify.sh` and CI.
 Released at **v0.1.0** on 2026-09-23. **v0.1.1** adds Arena-native presets (six,
 "Arena-native presets (v0.1.1)" below) and the fixes under "Resolume's habits,
 found for v0.1.1" in the traps, the camera's clock first. On macOS Resolume has
-only checked its presets; v0.1.1 on Windows: WINDOWS_PENDING.
+only checked its presets; v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 
 ---
 
@@ -433,7 +433,7 @@ Added for v0.1.1 (2026-11-29), on this Mac:
   code, which has met Arena; `--host-clock ms` now drives it through the
   millisecond path.
 - **The Windows build is CI-built** and has run only in the Arena gate on win-lab.
-  v0.1.1 on Windows: WINDOWS_PENDING.
+  v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 - **Not verified at 4K**, only benchmarked there.
 - **No resize-mid-run check.** The plugin holds no state across frames beyond the
   clock, so there is nothing a resize could carry over wrongly; the buffers

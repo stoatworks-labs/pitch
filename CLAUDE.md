@@ -141,7 +141,7 @@ Read `AGENTS.md` before changing the sensor pass, the row table or the drive mod
   as stills, not checked moving). The camera clock fix is proven by the harness's
   model of Arena's clock, not in Arena. Everything numeric is measured offline on
   macOS, plus an `oxbow` load. The v0.1.0 Windows CI build passed the Arena gate 9/9
-  on win-lab (Arena 7.27.1, llvmpipe) on 2026-09-23. v0.1.1 on Windows: WINDOWS_PENDING.
+  on win-lab (Arena 7.27.1, llvmpipe) on 2026-09-23. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 - No OpenFX port, no Preset control (the presets are Arena-native only). The browser
   demo is below. The user guide is `docs/USER-GUIDE.md`; every claim in it is read
   from the code, so change both together.

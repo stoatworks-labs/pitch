@@ -33,7 +33,7 @@ square, 1/4 scan through a 1/1600 shutter, with a fifth of the cabinets faulted.
 > control matching what the plugin declares, but that's on software rendering, so it says nothing
 > about a GPU. Seven controls that act on the moving scan bands or on one row per cabinet (Scan
 > Ratio, Grey Bits, Refresh Phase, Readout, Frame Rate, Module Rows, Dead Row) couldn't be shown
-> moving there on a still picture. v0.1.1 on Windows: WINDOWS_PENDING.
+> moving there on a still picture. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -442,7 +442,7 @@ and the file are made when the effect first sets up its graphics, not when Resol
   presets are listed and recall exactly there, each drawn as a still. Nothing has been watched
   moving in a host. I haven't tested how 26 controls in five groups read in the inspector, how
   the integer cabinet fields type, or what a long session's clock does to the band phase.
-  v0.1.1 on Windows: WINDOWS_PENDING.
+  v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 - **No gamma on the wall.** The PWM is driven by the clip's code values directly. A real
   processor applies a gamma first, so a real wall's dark pulses are shorter still and its
   low-grey breakup is worse than shown here.

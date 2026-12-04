@@ -9,7 +9,7 @@
 > 7.29, all six presets in Resolume's menu are listed and each recalls exactly through Arena's
 > REST API, and each was drawn there as a still, never watched moving. On Windows, a build of
 > v0.1.0 loads, registers and renders in Resolume Arena 7.27.1 with every control as declared,
-> on software rendering. v0.1.1 on Windows: WINDOWS_PENDING. See [Status](#status).
+> on software rendering. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks. See [Status](#status).
 
 An LED wall seen through a camera, as an FFGL effect for [Resolume](https://resolume.com)
 Arena and Avenue. It gives you the moiré, the scan bands, the low-grey breakup and the dead
@@ -266,7 +266,7 @@ default, it renders, and Arena's log stays clean: 9 of 9 of the fleet gate's che
 Phase, Readout, Frame Rate, Module Rows, Dead Row), because the gate compares single
 frames of a still picture and those act on the time-varying scan bands or on one row
 per cabinet. `tools/sweep.py` proves all of them are live. Software rendering says
-nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
+nothing about a GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all its presets exactly; the gate passed all 9 checks.
 
 The [user guide](docs/USER-GUIDE.md) goes through every control, what it does and why.
 
