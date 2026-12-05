@@ -28,15 +28,15 @@ Resolume: a 1.25-pixel-pitch wall at 0.8 LEDs per sensor pixel, one degree off s
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/pitch/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/pitch/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`pitch-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/pitch/releases/download/v0.1.0/pitch-0.1.0-macos-universal.dmg) | 216 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`pitch-macos-universal.zip`](https://github.com/stoatworks-labs/pitch/releases/latest/download/pitch-macos-universal.zip) | 179 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`pitch-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/pitch/releases/download/v0.1.1/pitch-0.1.1-macos-universal.dmg) | 265 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`pitch-macos-universal.zip`](https://github.com/stoatworks-labs/pitch/releases/latest/download/pitch-macos-universal.zip) | 218 KB |
 
 </details>
 
@@ -45,8 +45,8 @@ Resolume: a 1.25-pixel-pitch wall at 0.8 LEDs per sensor pixel, one degree off s
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`pitch-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/pitch/releases/download/v0.1.0/pitch-0.1.0-windows-x86_64-setup.exe) | 222 KB |
-| x64 · .zip archive | [`pitch-windows-x86_64.zip`](https://github.com/stoatworks-labs/pitch/releases/latest/download/pitch-windows-x86_64.zip) | 114 KB |
+| x64 · .exe installer | [`pitch-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/pitch/releases/download/v0.1.1/pitch-0.1.1-windows-x86_64-setup.exe) | 268 KB |
+| x64 · .zip archive | [`pitch-windows-x86_64.zip`](https://github.com/stoatworks-labs/pitch/releases/latest/download/pitch-windows-x86_64.zip) | 141 KB |
 
 </details>
 
